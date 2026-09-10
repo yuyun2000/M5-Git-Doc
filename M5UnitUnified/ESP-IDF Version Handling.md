@@ -13,7 +13,6 @@ The following files were used as context for generating this wiki page:
 - [src/m5_unit_component/adapter_gpio_v2.cpp](src/m5_unit_component/adapter_gpio_v2.cpp)
 - [src/m5_unit_component/adapter_gpio_v2.hpp](src/m5_unit_component/adapter_gpio_v2.hpp)
 - [src/m5_unit_component/identify_functions.hpp](src/m5_unit_component/identify_functions.hpp)
-- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
@@ -41,25 +40,22 @@ The version detection logic checks for the presence of `esp_idf_version.h` and e
 flowchart TD
     Start["Compilation Begins"]
     CheckHeader{"__has_include<br/>(esp_idf_version.h)?"}
-    IncludeHeader["#include<br/>esp_idf_version.h<br/>ESP_IDF_VERSION defined"]
+    IncludeHeader["#include esp_idf_version.h<br/>ESP_IDF_VERSION defined"]
     DefineDefault["#define ESP_IDF_VERSION<br/>ESP_IDF_VERSION_VAL(3, 2, 0)"]
-    CheckVersion{"ESP_IDF_VERSION<br/>>= 5.0.0?"}
-    DefineV2["#define<br/>M5_UNIT_UNIFIED_USING_RMT_V2<br/>M5_UNIT_UNIFIED_USING_ADC_ONESHOT"]
-    NoDefine["No version-specific<br/>macros defined<br/>(Use legacy APIs)"]
-    Compile["Conditional compilation<br/>proceeds"]
+    CheckVersion{"ESP_IDF_VERSION >= 5.0.0?"}
+    DefineV2["#define M5_UNIT_UNIFIED_USING_RMT_V2<br/>#define M5_UNIT_UNIFIED_USING_ADC_ONESHOT"]
+    NoDefine["Legacy APIs<br/>(RMT v1, ADC1/ADC2)"]
+    Compile["Conditional compilation<br/>in adapter_gpio_v1.cpp or<br/>adapter_gpio_v2.cpp"]
     
     Start --> CheckHeader
-    CheckHeader -->|Yes| IncludeHeader
-    CheckHeader -->|No| DefineDefault
+    CheckHeader -->|"Yes"| IncludeHeader
+    CheckHeader -->|"No"| DefineDefault
     IncludeHeader --> CheckVersion
     DefineDefault --> CheckVersion
-    CheckVersion -->|Yes| DefineV2
-    CheckVersion -->|No| NoDefine
+    CheckVersion -->|"Yes"| DefineV2
+    CheckVersion -->|"No"| NoDefine
     DefineV2 --> Compile
     NoDefine --> Compile
-    
-    style CheckVersion fill:#f9f9f9
-    style DefineV2 fill:#f9f9f9
 ```
 
 **Sources:** [src/m5_unit_component/identify_functions.hpp:13-26]()
@@ -85,37 +81,43 @@ The Remote Control Transceiver (RMT) peripheral underwent a major API redesign i
 
 ### API Differences
 
+**RMT API Version Comparison:**
+
 ```mermaid
 graph TB
-    subgraph "ESP-IDF < 5.0 (RMT v1)"
-        V1Header["#include soc/rmt_struct.h"]
-        V1Type["rmt_item32_t"]
-        V1Config["rmt_config_t<br/>channel, clk_div"]
+    subgraph V1["ESP-IDF < 5.0 (RMT v1)"]
+        V1Header["driver/rmt.h"]
+        V1Type["rmt_item32_t<br/>{duration0, level0, duration1, level1}"]
+        V1Config["rmt_config_t<br/>.channel, .clk_div, .mem_block_num"]
         V1Init["rmt_config()<br/>rmt_driver_install()"]
-        V1TX["rmt_write_items()"]
-        V1RX["xRingbufferReceive()"]
+        V1TX["rmt_write_items(channel, items, len)"]
+        V1RX["xRingbufferReceive(rb, &size, ticks)"]
+        V1Class["GPIOImplV1"]
     end
     
-    subgraph "ESP-IDF >= 5.0 (RMT v2)"
-        V2Header["#include driver/rmt_types.h<br/>driver/rmt_tx.h<br/>driver/rmt_rx.h"]
-        V2Type["rmt_symbol_word_t"]
-        V2Config["rmt_tx_channel_config_t<br/>resolution_hz, mem_block_symbols"]
-        V2Init["rmt_new_tx_channel()<br/>rmt_enable()"]
-        V2TX["rmt_transmit()"]
-        V2RX["Callback-based<br/>on_recv_done"]
+    subgraph V2["ESP-IDF >= 5.0 (RMT v2)"]
+        V2Header["driver/rmt_tx.h<br/>driver/rmt_rx.h<br/>driver/rmt_encoder.h"]
+        V2Type["rmt_symbol_word_t<br/>{duration0, level0, duration1, level1}"]
+        V2Config["rmt_tx_channel_config_t<br/>.resolution_hz, .mem_block_symbols"]
+        V2Init["rmt_new_tx_channel(&config, &handle)<br/>rmt_enable(handle)"]
+        V2TX["rmt_transmit(handle, encoder, data, len)"]
+        V2RX["Callback: on_recv_done<br/>rmt_receive(handle, buf, len)"]
+        V2Class["GPIOImplV2"]
     end
     
-    V1Header -.-> V1Type
-    V1Type -.-> V1Config
-    V1Config -.-> V1Init
-    V1Init -.-> V1TX
-    V1Init -.-> V1RX
+    V1Header --> V1Type
+    V1Type --> V1Config
+    V1Config --> V1Init
+    V1Init --> V1TX
+    V1Init --> V1RX
+    V1RX --> V1Class
     
-    V2Header -.-> V2Type
-    V2Type -.-> V2Config
-    V2Config -.-> V2Init
-    V2Init -.-> V2TX
-    V2Init -.-> V2RX
+    V2Header --> V2Type
+    V2Type --> V2Config
+    V2Config --> V2Init
+    V2Init --> V2TX
+    V2Init --> V2RX
+    V2RX --> V2Class
 ```
 
 **Sources:** [src/m5_unit_component/types.hpp:16-20](), [src/m5_unit_component/types.hpp:113-117]()
@@ -124,16 +126,21 @@ graph TB
 
 The `m5_rmt_item_t` alias provides a unified interface across versions:
 
+**Type Alias Resolution:**
+
 ```mermaid
 flowchart LR
-    Code["Application Code<br/>Uses: m5_rmt_item_t"]
-    Macro{"M5_UNIT_UNIFIED_<br/>USING_RMT_V2<br/>defined?"}
-    V2Type["using m5_rmt_item_t =<br/>rmt_symbol_word_t"]
-    V1Type["using m5_rmt_item_t =<br/>rmt_item32_t"]
+    Code["Component Code<br/>uses gpio::m5_rmt_item_t"]
+    Macro{"M5_UNIT_UNIFIED_<br/>USING_RMT_V2?"}
+    V2Type["types.hpp:117<br/>using m5_rmt_item_t =<br/>rmt_symbol_word_t"]
+    V1Type["types.hpp:115<br/>using m5_rmt_item_t =<br/>rmt_item32_t"]
+    Memory["Same memory layout:<br/>{uint16_t duration0:15, level0:1,<br/>uint16_t duration1:15, level1:1}"]
     
     Code --> Macro
-    Macro -->|Yes| V2Type
-    Macro -->|No| V1Type
+    Macro -->|"Yes"| V2Type
+    Macro -->|"No"| V1Type
+    V2Type --> Memory
+    V1Type --> Memory
 ```
 
 Both `rmt_symbol_word_t` and `rmt_item32_t` share the same memory layout with four fields: `duration0`, `level0`, `duration1`, `level1`. This structural compatibility allows the same high-level code to work with both versions through type aliasing.
@@ -148,34 +155,38 @@ The library maintains separate implementation files that are conditionally compi
 
 ```mermaid
 graph TB
-    Compile["Compilation"]
+    Compile["platformio.ini compilation"]
     CheckV2{"M5_UNIT_UNIFIED_<br/>USING_RMT_V2?"}
     
     subgraph V1["adapter_gpio_v1.cpp"]
-        V1Guard["#if !defined(M5_UNIT_UNIFIED_USING_RMT_V2)"]
-        V1Class["class GPIOImplV1"]
-        V1Methods["rmt_config()<br/>rmt_write_items()<br/>xRingbufferReceive()"]
-        V1Constructor["AdapterGPIO::AdapterGPIO()<br/>new GPIOImplV1()"]
-        V1Error["#error if RMT_CHANNEL_0 defined"]
+        V1Guard["Line 13:<br/>#if !defined(M5_UNIT_UNIFIED_USING_RMT_V2)"]
+        V1Class["Line 117: class GPIOImplV1"]
+        V1Members["_rx_config, _tx_config<br/>rmt_config_t"]
+        V1Methods["begin(): rmt_config(), rmt_driver_install()<br/>writeWithTransaction(): rmt_write_items()<br/>readWithTransaction(): xRingbufferReceive()"]
+        V1Constructor["Line 299:<br/>AdapterGPIO::AdapterGPIO()<br/>: AdapterGPIOBase(new GPIOImplV1())"]
+        V1Error["Line 307-309:<br/>#error RMT v1/v2 mixing check"]
     end
     
     subgraph V2["adapter_gpio_v2.cpp"]
-        V2Guard["#if defined(M5_UNIT_UNIFIED_USING_RMT_V2)"]
-        V2Class["class GPIOImplV2"]
-        V2Methods["rmt_new_tx_channel()<br/>rmt_transmit()<br/>callback-based RX"]
-        V2Constructor["AdapterGPIO::AdapterGPIO()<br/>new GPIOImplV2()"]
-        V2Error["#error if RMT_CHANNEL_0 defined"]
+        V2Guard["Line 12:<br/>#if defined(M5_UNIT_UNIFIED_USING_RMT_V2)"]
+        V2Class["Line 140: class GPIOImplV2"]
+        V2Members["_rx_handle, _tx_handle<br/>rmt_channel_handle_t"]
+        V2Methods["begin(): rmt_new_tx_channel(), rmt_enable()<br/>writeWithTransaction(): rmt_transmit()<br/>readWithTransaction(): callback + receive_loop()"]
+        V2Constructor["Line 410:<br/>AdapterGPIO::AdapterGPIO()<br/>: AdapterGPIOBase(new GPIOImplV2())"]
+        V2Error["Line 418-420:<br/>#error RMT v1/v2 mixing check"]
     end
     
     Compile --> CheckV2
-    CheckV2 -->|No| V1Guard
-    CheckV2 -->|Yes| V2Guard
+    CheckV2 -->|"No"| V1Guard
+    CheckV2 -->|"Yes"| V2Guard
     V1Guard --> V1Class
-    V1Class --> V1Methods
+    V1Class --> V1Members
+    V1Members --> V1Methods
     V1Methods --> V1Constructor
     V1Constructor --> V1Error
     V2Guard --> V2Class
-    V2Class --> V2Methods
+    V2Class --> V2Members
+    V2Members --> V2Methods
     V2Methods --> V2Constructor
     V2Constructor --> V2Error
 ```
@@ -195,22 +206,22 @@ The library uses a unified `adapter_config_t` structure that works across both R
 
 ```mermaid
 flowchart TD
-    UserConfig["gpio::adapter_config_t<br/>(Unified Configuration)"]
+    UserConfig["types.hpp: gpio::adapter_config_t<br/>.mode, .tx{tick_ns, mem_blocks}, .rx{tick_ns, mem_blocks}"]
     
     subgraph Translation["Version-Specific Translation"]
         CheckRMT{"RMT Version?"}
-        V1Func["to_rmt_config_tx/rx()<br/>Returns: rmt_config_t<br/>Fields: channel, clk_div"]
-        V2Func["to_rmt_tx/rx_config()<br/>Returns: rmt_tx/rx_channel_config_t<br/>Fields: resolution_hz, mem_block_symbols"]
+        V1Func["adapter_gpio_v1.cpp:49-74<br/>to_rmt_config_tx(cfg, apb_freq_hz)<br/>to_rmt_config_rx(cfg, apb_freq_hz)<br/>Returns: rmt_config_t<br/>.clk_div = calculate_rmt_clk_div()"]
+        V2Func["adapter_gpio_v2.cpp:23-47<br/>to_rmt_tx_config(cfg, apb_freq_hz)<br/>to_rmt_rx_config(cfg, apb_freq_hz)<br/>Returns: rmt_tx/rx_channel_config_t<br/>.resolution_hz = calculate_rmt_resolution_hz()"]
     end
     
     subgraph API["ESP-IDF API Calls"]
-        V1API["rmt_config(&config)"]
-        V2API["rmt_new_tx_channel(&config, &handle)"]
+        V1API["GPIOImplV1::begin()<br/>rmt_config(&_tx_config)<br/>rmt_driver_install(_tx_config.channel)"]
+        V2API["GPIOImplV2::begin()<br/>rmt_new_tx_channel(&_tx_config, &_tx_handle)<br/>rmt_enable(_tx_handle)"]
     end
     
     UserConfig --> CheckRMT
-    CheckRMT -->|v1| V1Func
-    CheckRMT -->|v2| V2Func
+    CheckRMT -->|"v1"| V1Func
+    CheckRMT -->|"v2"| V2Func
     V1Func --> V1API
     V2Func --> V2API
 ```
@@ -233,37 +244,44 @@ ESP-IDF 5.0 introduced the oneshot ADC API, replacing the legacy ADC1/ADC2 funct
 
 ```mermaid
 flowchart TB
-    Start["read_analog(pin)"]
-    CheckVersion{"M5_UNIT_UNIFIED_<br/>USING_ADC_ONESHOT<br/>defined?"}
+    Start["adapter_gpio.cpp:391<br/>GPIOImpl::read_analog(value, pin)"]
+    MapChannel["gpio_to_adc_channel(pin)<br/>Returns: channel index (0-9 ADC1, 10-19 ADC2)"]
+    CheckVersion{"adapter_gpio.cpp:406<br/>M5_UNIT_UNIFIED_<br/>USING_ADC_ONESHOT?"}
     
-    subgraph Legacy["ESP-IDF < 5.0 (Legacy ADC)"]
-        L1["adc1_config_width(ADC_WIDTH_BIT_12)"]
-        L2["adc1_config_channel_atten(channel, ADC_ATTEN_DB_12)"]
-        L3["value = adc1_get_raw(channel)"]
-        L4["OR: adc2_get_raw(channel, ADC_WIDTH_BIT_12, &value)"]
+    Start --> MapChannel
+    MapChannel --> CheckVersion
+    
+    subgraph Legacy["ESP-IDF < 5.0: Lines 440-460"]
+        L1["#include driver/adc.h"]
+        L2["adc1_config_width(ADC_WIDTH_BIT_12)"]
+        L3["adc1_config_channel_atten(channel, ADC_ATTEN_DB_12)"]
+        L4["value = adc1_get_raw(channel)"]
+        L5["OR for ADC2:<br/>adc2_get_raw(channel-10, ADC_WIDTH_BIT_12, &v)"]
     end
     
-    subgraph Oneshot["ESP-IDF >= 5.0 (Oneshot API)"]
-        O1["adc_oneshot_unit_init_cfg_t<br/>unit_id, clk_src, ulp_mode"]
-        O2["adc_oneshot_new_unit(&init_config, &handle)"]
-        O3["adc_oneshot_chan_cfg_t<br/>atten=ADC_ATTEN_DB_12<br/>bitwidth=ADC_BITWIDTH_DEFAULT"]
-        O4["adc_oneshot_config_channel(handle, channel, &cfg)"]
-        O5["adc_oneshot_read(handle, channel, &raw)"]
-        O6["adc_oneshot_del_unit(handle)"]
+    subgraph Oneshot["ESP-IDF >= 5.0: Lines 406-438"]
+        O1["#include esp_adc/adc_oneshot.h"]
+        O2["adc_oneshot_unit_init_cfg_t init_config<br/>.unit_id, .clk_src, .ulp_mode"]
+        O3["adc_oneshot_new_unit(&init_config, &adc_handle)"]
+        O4["adc_oneshot_chan_cfg_t chan_config<br/>.atten = ADC_ATTEN_DB_12<br/>.bitwidth = ADC_BITWIDTH_DEFAULT"]
+        O5["adc_oneshot_config_channel(adc_handle, channel, &chan_config)"]
+        O6["adc_oneshot_read(adc_handle, channel, &raw)"]
+        O7["adc_oneshot_del_unit(adc_handle)"]
     end
     
-    Start --> CheckVersion
-    CheckVersion -->|No| L1
+    CheckVersion -->|"No"| L1
     L1 --> L2
     L2 --> L3
     L3 --> L4
+    L4 --> L5
     
-    CheckVersion -->|Yes| O1
+    CheckVersion -->|"Yes"| O1
     O1 --> O2
     O2 --> O3
     O3 --> O4
     O4 --> O5
     O5 --> O6
+    O6 --> O7
 ```
 
 **Sources:** [src/m5_unit_component/adapter_gpio.cpp:391-461]()
@@ -326,27 +344,27 @@ Compilation messages inform developers which version paths are being taken:
 
 ```mermaid
 flowchart LR
-    Compile["Compilation Start"]
-    Check1{"RMT_V2<br/>defined?"}
-    Check2{"DAC<br/>supported?"}
-    Check3{"ADC<br/>supported?"}
+    Compile["adapter_gpio.cpp compilation"]
+    Check1{"Line 14:<br/>M5_UNIT_UNIFIED_<br/>USING_RMT_V2?"}
+    Check2{"Line 22:<br/>SOC_DAC_SUPPORTED?"}
+    Check3{"Line 36:<br/>SOC_ADC_SUPPORTED?"}
     
-    Msg1["#pragma message<br/>'Using RMT v2,Oneshot'"]
-    Msg2["#pragma message<br/>'Using RMT v1'"]
-    Msg3["#pragma message<br/>'DAC supported'"]
-    Msg4["#pragma message<br/>'ADC supported'"]
-    Msg5["#pragma message<br/>'ADC Not supported'"]
+    Msg1["Line 15: #pragma message<br/>'Using RMT v2,Oneshot'"]
+    Msg2["Line 18: #pragma message<br/>'Using RMT v1'"]
+    Msg3["Line 23: #pragma message<br/>'DAC supported'"]
+    Msg4["Line 37: #pragma message<br/>'ADC supported'"]
+    Msg5["Line 39: #pragma message<br/>'ADC Not supported'"]
     
     Compile --> Check1
-    Check1 -->|Yes| Msg1
-    Check1 -->|No| Msg2
+    Check1 -->|"Yes"| Msg1
+    Check1 -->|"No"| Msg2
     Msg1 --> Check2
     Msg2 --> Check2
-    Check2 -->|Yes| Msg3
-    Check2 -->|No| Check3
+    Check2 -->|"Yes"| Msg3
+    Check2 -->|"No"| Check3
     Msg3 --> Check3
-    Check3 -->|Yes| Msg4
-    Check3 -->|No| Msg5
+    Check3 -->|"Yes"| Msg4
+    Check3 -->|"No"| Msg5
 ```
 
 **Example output during compilation:**
@@ -377,24 +395,28 @@ ESP-IDF version and target-specific clock source handling:
 
 ```mermaid
 graph TB
-    GetClock["esp_clk_apb_freq()"]
+    GetClock["esp_clk_apb_freq()<br/>Returns: APB frequency in Hz"]
     
-    subgraph V1["RMT v1"]
-        V1Calc["calculate_rmt_clk_div()<br/>Returns: clk_div (1-255)"]
-        V1Include["#include esp32/clk.h"]
+    subgraph V1["RMT v1: adapter_gpio_v1.cpp"]
+        V1Include["Line 16: #include esp32/clk.h"]
+        V1Calc["adapter_gpio.cpp:324<br/>calculate_rmt_clk_div(apb_freq_hz, tick_ns)<br/>Returns: uint8_t clk_div (1-255)"]
+        V1Usage["Line 54: _tx_config.clk_div =<br/>calculate_rmt_clk_div(esp_clk_apb_freq(), cfg.tx.tick_ns)"]
     end
     
-    subgraph V2["RMT v2"]
-        V2Calc["calculate_rmt_resolution_hz()<br/>Returns: resolution_hz"]
-        V2Include["#include esp_private/esp_clk.h"]
-        V2ClkSrc["RMT_CLK_SRC_DEFAULT<br/>ESP32: APB<br/>ESP32-S3: APB<br/>ESP32-C6: PLL_F80M"]
+    subgraph V2["RMT v2: adapter_gpio_v2.cpp"]
+        V2Include["Line 14: #include esp_private/esp_clk.h"]
+        V2Calc["adapter_gpio.cpp:335<br/>calculate_rmt_resolution_hz(apb_freq_hz, tick_ns)<br/>Returns: uint32_t resolution_hz"]
+        V2Usage["Line 29: _tx_config.resolution_hz =<br/>calculate_rmt_resolution_hz(esp_clk_apb_freq(), cfg.tx.tick_ns)"]
+        V2ClkSrc["Line 26: .clk_src = RMT_CLK_SRC_DEFAULT<br/>ESP32: RMT_CLK_SRC_APB<br/>ESP32-S3: RMT_CLK_SRC_APB<br/>ESP32-C6: RMT_CLK_SRC_PLL_F80M"]
     end
     
-    GetClock -.-> V1Calc
-    GetClock -.-> V2Calc
-    V1Calc -.-> V1Include
-    V2Calc -.-> V2Include
-    V2Calc -.-> V2ClkSrc
+    GetClock --> V1Calc
+    GetClock --> V2Calc
+    V1Include --> V1Calc
+    V1Calc --> V1Usage
+    V2Include --> V2Calc
+    V2Calc --> V2Usage
+    V2Calc --> V2ClkSrc
 ```
 
 The v1 implementation includes `<esp32/clk.h>` for `esp_clk_apb_freq()`, while v2 uses `<esp_private/esp_clk.h>`. Clock source defaults vary by chip but are abstracted through `RMT_CLK_SRC_DEFAULT`.

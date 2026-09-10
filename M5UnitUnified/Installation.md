@@ -13,6 +13,8 @@ The following files were used as context for generating this wiki page:
 - [library.properties](library.properties)
 - [platformio.ini](platformio.ini)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
 
 </details>
 
@@ -64,7 +66,7 @@ M5UnitUnified itself is a core framework. Individual sensor libraries (e.g., `M5
 **Direct Installation of Core Library**:
 ```
 Search: "M5UnitUnified"
-Install: M5UnitUnified by M5Stack (v0.2.0)
+Install: M5UnitUnified by M5Stack (v0.3.0)
 ```
 
 This installs the core framework but you'll still need specific unit libraries for actual sensors.
@@ -123,9 +125,9 @@ graph TD
     end
     
     subgraph "Automatically Installed Dependencies"
-        UNIFIED["M5UnitUnified<br/>Core Framework<br/>v0.2.0"]
-        UTILITY["M5Utility<br/>Common Utilities<br/>depends: *"]
-        HAL["M5HAL<br/>Hardware Abstraction<br/>depends: *"]
+        UNIFIED["M5UnitUnified<br/>Core Framework<br/>v0.3.0"]
+        UTILITY["M5Utility<br/>Common Utilities<br/>>=0.0.9"]
+        HAL["M5HAL<br/>Hardware Abstraction<br/>*"]
     end
     
     subgraph "Typically User-Installed"
@@ -154,8 +156,8 @@ graph TD
 
 | Library | Declares Dependencies | Version Constraint |
 |---------|----------------------|-------------------|
-| `M5UnitUnified` | `M5Utility`, `M5HAL` | `*` (any version) |
-| `M5Unit-ENV` (example) | `M5UnitUnified` | `*` (any version) |
+| `M5UnitUnified` | `M5Utility`, `M5HAL` | `>=0.0.9`, `*` |
+| `M5Unit-ENV` (example) | `M5UnitUnified` | (specified by unit library) |
 | User application | `M5Unified` | Must install separately |
 
 **Note**: `M5Unified` is **not** an automatic dependency of M5UnitUnified, but is required by almost all applications for device initialization and pin management. It must be explicitly included in `lib_deps`.
@@ -231,9 +233,10 @@ After successful installation, the library files are organized as follows:
 │   │   └── m5_unit_component/        # Component system
 │   │       ├── Component.hpp         # Base component class
 │   │       ├── adapter_base.hpp      # Adapter abstraction
-│   │       ├── adapter_i2c.hpp       # I2C adapter
-│   │       ├── adapter_gpio.hpp      # GPIO adapter
-│   │       └── adapter_uart.hpp      # UART adapter
+│   │       ├── adapter_i2c.hpp       # I2C adapter (WireImpl, BusImpl)
+│   │       ├── adapter_gpio.hpp      # GPIO adapter (RMT v1/v2)
+│   │       ├── adapter_uart.hpp      # UART adapter (HardwareSerial)
+│   │       └── adapter_spi.hpp       # SPI adapter (SPIClass)
 │   ├── examples/
 │   │   └── Basic/
 │   │       ├── Simple/
@@ -304,8 +307,8 @@ void loop() {
 **Arduino IDE**:
 1. Sketch → Include Library → Manage Libraries
 2. Search "M5UnitUnified"
-3. Verify version shows `0.2.0` or later
-4. Check that `M5Utility` and `M5HAL` appear in installed libraries
+3. Verify version shows `0.3.0` or later
+4. Check that `M5Utility` (≥0.0.9) and `M5HAL` appear in installed libraries
 
 **PlatformIO**:
 ```bash
@@ -314,8 +317,8 @@ pio pkg list
 
 Expected output should include:
 ```
-M5UnitUnified @ 0.2.0
-M5Utility @ x.x.x
+M5UnitUnified @ 0.3.0
+M5Utility @ 0.0.9 or later
 M5HAL @ x.x.x
 ```
 

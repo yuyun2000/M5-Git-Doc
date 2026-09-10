@@ -14,8 +14,6 @@ The following files were used as context for generating this wiki page:
 - [pio_project/test/unit_unified_test.cpp](pio_project/test/unit_unified_test.cpp)
 - [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
 - [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
-- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
-- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
 
 </details>
@@ -24,615 +22,714 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page documents the testing infrastructure for M5UnitUnified, including the GoogleTest framework setup, test base classes, component validation tests, and CI/CD integration. It covers how to run existing tests and write new tests for additional unit components.
+This document describes the testing infrastructure for M5UnitUnified, including GoogleTest integration, test base classes for different communication protocols, and validation patterns for component consistency. The testing framework provides standardized approaches for validating unit components across I2C, GPIO, and UART interfaces on 14 different M5Stack hardware platforms.
 
-For information about build system configuration, see [Build System](#6). For CI/CD pipeline details including code standards enforcement, see [CI/CD Pipeline](#8.1).
+For information about the CI/CD pipeline and automated testing workflows, see [CI/CD Pipeline](#8.1). For details on PlatformIO build configuration and test environments, see [PlatformIO Configuration](#6.1).
 
 ---
 
-## Testing Architecture Overview
+## Testing Infrastructure Overview
 
-M5UnitUnified uses a multi-layered testing approach:
+M5UnitUnified employs GoogleTest as its primary testing framework, with a specialized architecture that supports embedded hardware testing across multiple M5Stack devices. The testing system consists of three layers: test base classes that abstract communication protocols, validation tests that verify component properties, and a PlatformIO-based build matrix that executes tests on 14 different hardware configurations.
 
-1. **GoogleTest Framework** - Provides test fixtures and assertions for embedded testing
-2. **Test Base Classes** - Abstract templates supporting I2C, GPIO, and UART components with dual implementations (Arduino/M5HAL)
-3. **Component Validation** - Static member validation ensuring unique identifiers and consistent interfaces
-4. **Timing Validation** - Helper functions verifying sensor update intervals match specifications
-5. **Cross-Device Testing** - PlatformIO environments testing on 14 M5Stack hardware platforms
-
-**Test Framework Architecture**
+### Test Environment Architecture
 
 ```mermaid
 graph TB
-    subgraph "GoogleTest Framework"
-        GTEST["GoogleTest 1.12.1<br/>test_framework"]
-        ENV_VAR["Environment Variable<br/>test_framework = googletest"]
+    subgraph "Test Source Layer"
+        TEST_CPP["unit_unified_test.cpp<br/>Component validation tests<br/>each_unit_test pattern"]
+        UNIT_TESTS["Individual Unit Tests<br/>Protocol-specific tests<br/>Hardware integration tests"]
     end
     
-    subgraph "Global Initialization"
-        FIXTURE["GlobalFixture&lt;FREQ, WNUM&gt;<br/>testing::Environment"]
-        M5BEGIN["M5.begin()<br/>Hardware Init"]
-        WIREBEGIN["Wire.begin(sda, scl, FREQ)<br/>I2C Bus Init"]
+    subgraph "Test Framework Layer"
+        GTEST["GoogleTest Framework<br/>googletest@1.12.1<br/>TEST/EXPECT macros"]
         
-        FIXTURE --> M5BEGIN
-        FIXTURE --> WIREBEGIN
-    end
-    
-    subgraph "Test Base Classes"
-        BASE_I2C["ComponentTestBase&lt;U, TP&gt;<br/>testing::TestWithParam"]
-        BASE_GPIO["GPIOComponentTestBase&lt;U, TP&gt;<br/>testing::TestWithParam"]
-        BASE_UART["UARTComponentTestBase&lt;U, TP&gt;<br/>testing::TestWithParam"]
+        GLOBAL_FIX["GlobalFixture<FREQ, WNUM><br/>Wire initialization<br/>Pin configuration<br/>Environment setup"]
         
-        FIXTURE -.initializes.-> BASE_I2C
-        FIXTURE -.initializes.-> BASE_GPIO
-        FIXTURE -.initializes.-> BASE_UART
-    end
-    
-    subgraph "Virtual Interface"
-        GET_INST["virtual U* get_instance() = 0<br/>Factory Method"]
-        IS_HAL["virtual bool is_using_hal() = 0<br/>Implementation Selector"]
-        BEGIN_TEST["virtual bool begin()<br/>Test Setup"]
+        COMP_BASE["ComponentTestBase<U, TP><br/>I2C component testing<br/>Wire or M5HAL backend"]
         
-        BASE_I2C --> GET_INST
-        BASE_I2C --> IS_HAL
-        BASE_I2C --> BEGIN_TEST
-    end
-    
-    subgraph "Concrete Tests"
-        PARAM_TEST["Parameterized Tests<br/>INSTANTIATE_TEST_SUITE_P"]
-        WIRE_IMPL["Wire Implementation<br/>is_using_hal() = false"]
-        HAL_IMPL["M5HAL Implementation<br/>is_using_hal() = true"]
+        GPIO_BASE["GPIOComponentTestBase<U, TP><br/>GPIO/RMT component testing<br/>Pin assignment"]
         
-        PARAM_TEST --> WIRE_IMPL
-        PARAM_TEST --> HAL_IMPL
-    end
-    
-    subgraph "Test Helpers"
-        PERIODIC["test_periodic_measurement()<br/>Timing Validation"]
-        CALLBACK["void (*callback)(U*)<br/>Custom Validation"]
+        UART_BASE["UARTComponentTestBase<U, TP><br/>UART component testing<br/>HardwareSerial backend"]
         
-        CONCRETE_TEST["Component Test Bodies<br/>TEST_P Macros"]
-        CONCRETE_TEST --> PERIODIC
-        PERIODIC --> CALLBACK
+        TEST_HELPER["test_periodic_measurement<br/>Timing validation<br/>Update cycle testing"]
     end
     
-    GTEST --> ENV_VAR
-    ENV_VAR --> FIXTURE
+    subgraph "Component Layer"
+        COMPONENTS["40+ Unit Components<br/>UnitSCD40, UnitHEART, etc.<br/>m5::unit::Component derived"]
+        
+        ADAPTERS["Adapter Implementations<br/>AdapterI2C, AdapterGPIO<br/>AdapterUART, AdapterSPI"]
+    end
     
-    BASE_I2C --> PARAM_TEST
-    BASE_GPIO --> PARAM_TEST
-    BASE_UART --> PARAM_TEST
+    subgraph "Hardware Layer"
+        M5DEVICES["14 M5Stack Boards<br/>Core, Core2, CoreS3<br/>Atom, Dial, NanoC6, etc."]
+        
+        COMM_HW["Communication Hardware<br/>TwoWire, HardwareSerial<br/>GPIO, RMT, M5HAL"]
+    end
     
-    WIRE_IMPL --> CONCRETE_TEST
-    HAL_IMPL --> CONCRETE_TEST
+    subgraph "Build System"
+        PIO_INI["platformio.ini<br/>14 test_* environments<br/>test_framework = googletest"]
+        
+        TEST_FILTER["test_filter = embedded/test_update<br/>test_ignore = native/*<br/>test_speed = 115200"]
+        
+        BUILD_MATRIX["Build Matrix<br/>test_Core, test_CoreS3<br/>test_AtomS3, test_NanoC6, etc."]
+    end
     
-    style FIXTURE fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style BASE_I2C fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style PERIODIC fill:#f9f9f9,stroke:#333,stroke-width:2px
+    TEST_CPP --> GTEST
+    UNIT_TESTS --> GTEST
+    
+    TEST_CPP --> COMP_BASE
+    TEST_CPP --> GPIO_BASE
+    TEST_CPP --> UART_BASE
+    
+    UNIT_TESTS --> TEST_HELPER
+    
+    GTEST --> GLOBAL_FIX
+    
+    COMP_BASE --> COMPONENTS
+    GPIO_BASE --> COMPONENTS
+    UART_BASE --> COMPONENTS
+    
+    COMPONENTS --> ADAPTERS
+    ADAPTERS --> COMM_HW
+    COMM_HW --> M5DEVICES
+    
+    PIO_INI --> TEST_FILTER
+    PIO_INI --> BUILD_MATRIX
+    BUILD_MATRIX --> M5DEVICES
+    
+    GLOBAL_FIX -.initializes.-> COMM_HW
 ```
 
-**Sources:** [src/googletest/test_template.hpp:1-231](), [src/googletest/test_helper.hpp:1-89](), [pio_project/platformio.ini:10-11]()
+**Test Infrastructure Architecture**
+
+The testing system integrates GoogleTest with embedded hardware through specialized test base classes. `GlobalFixture` configures Wire communication before any tests run, while the three test base classes (`ComponentTestBase`, `GPIOComponentTestBase`, `UARTComponentTestBase`) provide protocol-specific setup and teardown. PlatformIO configuration defines 14 test environments, each targeting a specific M5Stack board, ensuring comprehensive hardware coverage.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:1-170](), [src/googletest/test_template.hpp:1-231](), [pio_project/platformio.ini:1-274]()
 
 ---
 
 ## Test Framework Components
 
-### GlobalFixture: I2C Bus Initialization
+### GoogleTest Integration
 
-The `GlobalFixture` template class initializes the I2C bus before any tests run. It is a GoogleTest environment that ensures hardware is ready for component testing.
-
-**Template Parameters:**
-- `FREQ` - I2C bus frequency (typically 400000 Hz)
-- `WNUM` - TwoWire instance number (0 or 1, defaults to 0)
-
-**Key Functions:**
-- `SetUp()` - Retrieves pin numbers from M5Unified, terminates existing I2C if already initialized, and starts Wire at specified frequency
-
-**GlobalFixture Implementation Flow**
+M5UnitUnified uses GoogleTest version 1.12.1 for embedded testing. The framework is configured in PlatformIO using the `test_framework = googletest` directive and `test_build_src = true` to include source files during test compilation.
 
 ```mermaid
-sequenceDiagram
-    participant Main as "main()"
-    participant GTest as "GoogleTest Runner"
-    participant Fixture as "GlobalFixture::SetUp()"
-    participant M5 as "M5Unified"
-    participant Wire as "TwoWire Wire/Wire1"
-    
-    Main->>GTest: testing::InitGoogleTest()
-    GTest->>Fixture: Environment::SetUp()
-    
-    Fixture->>M5: getPin(port_a_sda)
-    M5-->>Fixture: pin_num_sda
-    Fixture->>M5: getPin(port_a_scl)
-    M5-->>Fixture: pin_num_scl
-    
-    alt Wire Already Initialized
-        Fixture->>Wire: i2cIsInit(WNUM)
-        Wire-->>Fixture: true
-        Fixture->>Wire: end()
-        Note over Fixture,Wire: Terminate existing connection
-    end
-    
-    Fixture->>Wire: begin(sda, scl, FREQ)
-    Note over Wire: I2C bus ready at FREQ Hz
-    
-    GTest->>Main: Run all tests
-```
-
-**Sources:** [src/googletest/test_template.hpp:28-54]()
-
-**Example Usage:**
-```cpp
-// Register global fixture for 400kHz I2C on Wire (instance 0)
-testing::AddGlobalTestEnvironment(
-    new m5::unit::googletest::GlobalFixture<400000, 0>()
-);
-```
-
-### ComponentTestBase: I2C Component Testing
-
-The `ComponentTestBase` template class provides a parameterized test fixture for I2C-based components, supporting both Arduino `TwoWire` and M5HAL `Bus` implementations.
-
-**Template Parameters:**
-- `U` - Component class (must derive from `m5::unit::Component`)
-- `TP` - Parameter type for `INSTANTIATE_TEST_SUITE_P` (typically a tuple or enum)
-
-**Virtual Methods to Implement:**
-- `bool is_using_hal() const` - Returns `true` to use M5HAL, `false` for Arduino Wire
-- `U* get_instance()` - Factory method returning a new component instance
-
-**Member Variables:**
-- `std::unique_ptr<U> unit` - Managed component instance
-- `std::string ustr` - Formatted string with component name and implementation type
-- `m5::unit::UnitUnified Units` - Manager instance for component lifecycle
-
-**Test Lifecycle:**
-
-| Phase | Method | Actions |
-|-------|--------|---------|
-| Setup | `SetUp()` | Calls `get_instance()`, creates `ustr`, calls `begin()`, adds unit to `Units` |
-| Begin | `begin()` | Routes to M5HAL or Wire path based on `is_using_hal()`, calls `Units.add()` and `Units.begin()` |
-| Test | Test body | Accesses `unit` pointer, calls component methods, performs assertions |
-| Teardown | `TearDown()` | Currently empty (cleanup handled by destructors) |
-
-**Sources:** [src/googletest/test_template.hpp:57-110]()
-
-### GPIOComponentTestBase: GPIO Component Testing
-
-Similar structure to `ComponentTestBase` but for GPIO-based components using `AdapterGPIO`. The `begin()` method retrieves Port B pins (or falls back to Port A if unavailable) and calls `Units.add(*unit, pin_in, pin_out)`.
-
-**Key Differences:**
-- Retrieves GPIO pins: `port_b_in`, `port_b_out` (or `port_a_pin1`, `port_a_pin2`)
-- M5HAL support marked as "TODO Not yet" 
-- Formatted string uses "GPIO" instead of "Wire"
-
-**Sources:** [src/googletest/test_template.hpp:113-171]()
-
-### UARTComponentTestBase: UART Component Testing
-
-Template class for serial-based components. Requires implementing `init_serial()` to return a configured `HardwareSerial*` pointer.
-
-**Additional Virtual Method:**
-- `HardwareSerial* init_serial()` - Initialize and return serial port instance
-
-**Additional Member:**
-- `HardwareSerial* serial` - Pointer to serial instance used by component
-
-**Sources:** [src/googletest/test_template.hpp:174-226]()
-
----
-
-## Writing Component Tests
-
-### Parameterized Test Pattern
-
-The test framework uses GoogleTest's parameterized testing to run the same test body with different implementations (Wire vs M5HAL) and configurations.
-
-**Parameterized Test Structure**
-
-```mermaid
-graph TB
-    subgraph "Test Definition"
-        CLASS["Test Class<br/>MyComponentTest : ComponentTestBase"]
-        GET_INST["U* get_instance() override<br/>return new UnitMyComponent()"]
-        IS_HAL["bool is_using_hal() override<br/>return GetParam() == HAL"]
+graph LR
+    subgraph "PlatformIO Configuration"
+        ENV_BASE["[env] Base<br/>test_framework = googletest<br/>test_build_src = true<br/>lib_deps = google/googletest@1.12.1"]
         
-        CLASS --> GET_INST
-        CLASS --> IS_HAL
-    end
-    
-    subgraph "Test Bodies"
-        TEST1["TEST_P(MyComponentTest, BasicRead)<br/>ASSERT_TRUE(unit->begin())"]
-        TEST2["TEST_P(MyComponentTest, PeriodicUpdate)<br/>test_periodic_measurement(unit.get())"]
-        TEST3["TEST_P(MyComponentTest, DataValidation)<br/>Validate sensor readings"]
-    end
-    
-    subgraph "Parameterization"
-        ENUM["enum Implementation { WIRE, HAL }"]
-        INSTANTIATE["INSTANTIATE_TEST_SUITE_P<br/>AllImplementations"]
-        VALUES["testing::Values(WIRE, HAL)"]
+        M5BASE["[m5base]<br/>test_speed = 115200<br/>test_filter = embedded/test_update<br/>test_ignore = native/*"]
         
-        ENUM --> INSTANTIATE
-        VALUES --> INSTANTIATE
+        TEST_ENV["[env:test_Core]<br/>[env:test_CoreS3]<br/>[env:test_AtomS3]<br/>etc. (14 environments)"]
     end
     
     subgraph "Test Execution"
-        RUN1["MyComponentTest/BasicRead/WIRE"]
-        RUN2["MyComponentTest/BasicRead/HAL"]
-        RUN3["MyComponentTest/PeriodicUpdate/WIRE"]
-        RUN4["MyComponentTest/PeriodicUpdate/HAL"]
-        RUN5["MyComponentTest/DataValidation/WIRE"]
-        RUN6["MyComponentTest/DataValidation/HAL"]
+        SERIAL_MONITOR["Serial Monitor<br/>115200 baud<br/>Test output stream"]
+        
+        FILTER["Test Filter<br/>embedded/test_update<br/>Selects embedded tests"]
+        
+        RUNNER["GoogleTest Runner<br/>Executes TEST() macros<br/>Reports pass/fail"]
     end
     
-    CLASS --> TEST1
-    CLASS --> TEST2
-    CLASS --> TEST3
+    ENV_BASE --> M5BASE
+    M5BASE --> TEST_ENV
     
-    INSTANTIATE --> RUN1
-    INSTANTIATE --> RUN2
-    INSTANTIATE --> RUN3
-    INSTANTIATE --> RUN4
-    INSTANTIATE --> RUN5
-    INSTANTIATE --> RUN6
-    
-    style CLASS fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style INSTANTIATE fill:#f9f9f9,stroke:#333,stroke-width:2px
+    TEST_ENV --> FILTER
+    FILTER --> RUNNER
+    RUNNER --> SERIAL_MONITOR
 ```
 
-**Sources:** [src/googletest/test_template.hpp:62-110]()
+**GoogleTest Configuration Flow**
 
-**Example Test Implementation:**
+Each test environment extends `m5base`, which sets `test_speed = 115200` for serial output and `test_filter = embedded/test_update` to run embedded tests while ignoring native tests. The test framework compiles test source files alongside library sources due to `test_build_src = true`.
 
-```cpp
-// Define parameter type
-enum Implementation { WIRE, HAL };
-
-// Create test class
-class MySensorTest : public m5::unit::googletest::ComponentTestBase<
-    m5::unit::UnitMySensor, Implementation> {
-protected:
-    m5::unit::UnitMySensor* get_instance() override {
-        return new m5::unit::UnitMySensor();
-    }
-    
-    bool is_using_hal() const override {
-        return GetParam() == HAL;
-    }
-};
-
-// Define test cases
-TEST_P(MySensorTest, ReadTemperature) {
-    ASSERT_TRUE(unit->inTransaction());
-    
-    m5::unit::googletest::test_periodic_measurement(
-        unit.get(), 5, 2, [](auto* u) {
-            float temp = u->temperature();
-            EXPECT_GE(temp, -40.0f);
-            EXPECT_LE(temp, 85.0f);
-        });
-}
-
-// Instantiate with both implementations
-INSTANTIATE_TEST_SUITE_P(
-    AllImplementations,
-    MySensorTest,
-    testing::Values(WIRE, HAL)
-);
-```
-
-### Timing Validation with test_periodic_measurement
-
-The `test_periodic_measurement()` helper validates that components update at their specified intervals. It repeatedly calls `unit->update()` and measures the time between `updated()` flags.
-
-**Function Signatures:**
-
-```cpp
-// Full signature with all parameters
-template <class U>
-uint32_t test_periodic_measurement(
-    U* unit,                     // Component to test
-    const uint32_t times,        // Number of measurements
-    const uint32_t tolerance,    // Allowed deviation (ms)
-    const uint32_t timeout_duration, // Total timeout (ms)
-    void (*callback)(U*),        // Optional validation callback
-    const bool skip_after_test   // Skip assertions if true
-);
-
-// Convenience overloads
-test_periodic_measurement(unit, times, tolerance, callback, skip);
-test_periodic_measurement(unit, times, callback, skip);
-```
-
-**Behavior:**
-1. Retrieves component's `interval()` setting
-2. Loops calling `update()` until `times` updates occur or timeout
-3. Tracks time between updates using `updatedMillis()`
-4. Calculates average interval duration
-5. Calls optional `callback` for each update (for custom validation)
-6. Asserts average interval ≤ `interval + tolerance` (unless `skip_after_test`)
-
-**Sources:** [src/googletest/test_helper.hpp:22-84]()
-
-**Example with Callback:**
-
-```cpp
-TEST_P(MySensorTest, PeriodicMeasurement) {
-    // Validate 8 measurements with 1ms tolerance
-    auto avg = m5::unit::googletest::test_periodic_measurement(
-        unit.get(), 8, 1,
-        [](m5::unit::UnitMySensor* u) {
-            // Validate each measurement
-            EXPECT_TRUE(u->updated());
-            EXPECT_NE(u->temperature(), 0.0f);
-        }
-    );
-    
-    // avg now contains the measured average interval
-    M5_LOGI("Average interval: %u ms", avg);
-}
-```
+**Sources:** [pio_project/platformio.ini:7-11](), [pio_project/platformio.ini:45-56](), [pio_project/platformio.ini:188-190](), [pio_project/platformio.ini:205-273]()
 
 ---
 
-## Component Validation Tests
+### GlobalFixture: Environment Setup
 
-The file [pio_project/test/unit_unified_test.cpp:1-170]() contains a comprehensive validation suite that tests static interface consistency across all 40+ unit types.
+The `GlobalFixture<FREQ, WNUM>` class performs one-time initialization before all tests execute. It configures the TwoWire interface with appropriate pins and frequency.
 
-### Validation Test Flow
+```mermaid
+classDiagram
+    class GlobalFixture~FREQ, WNUM~ {
+        +void SetUp()
+        -static_assert WNUM < 2
+    }
+    
+    class Environment {
+        <<testing::Environment>>
+        +SetUp()
+        +TearDown()
+    }
+    
+    GlobalFixture~FREQ, WNUM~ --|> Environment
+    
+    note for GlobalFixture "Template Parameters:<br/>FREQ: Wire frequency (Hz)<br/>WNUM: Wire instance (0 or 1)<br/><br/>ESP32C6: Only Wire (WNUM=0)<br/>Other ESP32: Wire and Wire1"
+```
 
-**Component Validation Process**
+**GlobalFixture Class Hierarchy**
+
+`GlobalFixture` is a templated class that extends `::testing::Environment`. The `FREQ` parameter specifies the I2C clock frequency, and `WNUM` selects which Wire instance to use. A static assertion ensures `WNUM < 2` since most ESP32 variants support at most two Wire instances.
+
+**Sources:** [src/googletest/test_template.hpp:27-54]()
+
+#### GlobalFixture Implementation Details
+
+The `SetUp()` method retrieves SDA and SCL pin numbers from M5Unified, terminates any existing Wire initialization, and reinitializes Wire with the specified frequency:
+
+| Step | Action | Code Reference |
+|------|--------|----------------|
+| 1 | Get pin numbers | `M5.getPin(m5::pin_name_t::port_a_sda)` |
+| 2 | Select Wire instance | `TwoWire* w[2] = {&Wire, &Wire1}` |
+| 3 | Check initialization | `i2cIsInit(WNUM)` |
+| 4 | Terminate if needed | `w[WNUM]->end()` |
+| 5 | Begin Wire | `w[WNUM]->begin(pin_num_sda, pin_num_scl, FREQ)` |
+
+ESP32-C6 devices only support a single Wire instance, so the implementation conditionally compiles: `TwoWire* w[1] = {&Wire}` when `CONFIG_IDF_TARGET_ESP32C6` is defined.
+
+**Sources:** [src/googletest/test_template.hpp:38-53]()
+
+---
+
+### Test Base Classes
+
+M5UnitUnified provides three test base classes corresponding to the three primary communication protocols: I2C, GPIO, and UART. Each class is templated on the unit type `U` and test parameter type `TP`.
 
 ```mermaid
 graph TB
-    subgraph "Test Entry Point"
-        TEST_ENTRY["TEST(UnitUnified, EachUnit)"]
-        CALL_EACH["each_unit_test&lt;UnitType&gt;()"]
+    subgraph "Test Base Class Hierarchy"
+        COMPONENT["m5::unit::Component<br/>Base unit class"]
         
-        TEST_ENTRY --> CALL_EACH
+        TEST_PARAM["TestWithParam<TP><br/>GoogleTest parameterized test base"]
+        
+        COMP_TEST["ComponentTestBase<U, TP><br/>━━━━━━━━━━━━━━━━━━━━<br/>For I2C units<br/>Supports Wire or M5HAL<br/>virtual get_instance()<br/>virtual is_using_hal()"]
+        
+        GPIO_TEST["GPIOComponentTestBase<U, TP><br/>━━━━━━━━━━━━━━━━━━━━<br/>For GPIO/RMT units<br/>Pins from PortA or PortB<br/>virtual get_instance()<br/>virtual is_using_hal()"]
+        
+        UART_TEST["UARTComponentTestBase<U, TP><br/>━━━━━━━━━━━━━━━━━━━━<br/>For UART units<br/>HardwareSerial backend<br/>virtual init_serial()<br/>virtual is_using_hal()"]
     end
     
-    subgraph "each_unit_test Template Function"
-        CREATE["U* unit = new U()"]
-        LOG["M5_LOGI: Address, UID, Name"]
+    subgraph "Common Members"
+        UNIT_PTR["std::unique_ptr<U> unit<br/>Component instance"]
         
-        CHECK1["Static vs Instance Check<br/>EXPECT_EQ(U::DEFAULT_ADDRESS, unit->address())"]
-        CHECK2["EXPECT_STREQ(U::name, unit->deviceName())"]
-        CHECK3["EXPECT_EQ(U::uid, unit->identifier())"]
-        CHECK4["EXPECT_EQ(U::attr, unit->attribute())"]
+        UNIT_STR["std::string ustr<br/>Unit description string"]
         
-        UNIQUE["Unique UID Check<br/>Compare with vec entries"]
-        LOOP["for each e in vec:<br/>EXPECT_NE(unit->identifier(), e->identifier())"]
-        
-        MOVE["Move Semantics Test<br/>Move constructor & assignment"]
-        MOVE_CTOR["U mc(std::move(tmp))"]
-        MOVE_ASSIGN["mc2 = std::move(mc)"]
-        
-        STORE["vec.push_back(unit)"]
-        
-        CREATE --> LOG
-        LOG --> CHECK1
-        CHECK1 --> CHECK2
-        CHECK2 --> CHECK3
-        CHECK3 --> CHECK4
-        CHECK4 --> UNIQUE
-        UNIQUE --> LOOP
-        LOOP --> MOVE
-        MOVE --> MOVE_CTOR
-        MOVE_CTOR --> MOVE_ASSIGN
-        MOVE_ASSIGN --> STORE
+        UNITS_MGR["m5::unit::UnitUnified Units<br/>Manager instance"]
     end
     
-    subgraph "Test Coverage"
-        ENV_UNITS["ENV: 9 units<br/>SCD40, SHT30, BME688, etc."]
-        METER_UNITS["METER: 8 units<br/>ADS1115, Vmeter, etc."]
-        OTHER_UNITS["13+ Categories<br/>HUB, GESTURE, HEART, TOF,<br/>WEIGHT, ANADIG, COLOR, etc."]
+    subgraph "Virtual Methods"
+        GET_INST["virtual U* get_instance() = 0<br/>Instantiate component"]
         
-        CALL_EACH --> ENV_UNITS
-        CALL_EACH --> METER_UNITS
-        CALL_EACH --> OTHER_UNITS
+        IS_HAL["virtual bool is_using_hal() = 0<br/>Wire vs M5HAL decision"]
+        
+        INIT_SERIAL["virtual HardwareSerial* init_serial() = 0<br/>UART-specific: serial setup"]
     end
     
-    subgraph "Cleanup"
-        DELETE["for (auto&& e : vec) delete e"]
-        CLEAR["vec.clear()"]
-        
-        DELETE --> CLEAR
-    end
+    TEST_PARAM --> COMP_TEST
+    TEST_PARAM --> GPIO_TEST
+    TEST_PARAM --> UART_TEST
     
-    STORE --> DELETE
+    COMPONENT -.U must derive from.-> COMP_TEST
+    COMPONENT -.U must derive from.-> GPIO_TEST
+    COMPONENT -.U must derive from.-> UART_TEST
     
-    style CREATE fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style UNIQUE fill:#f9f9f9,stroke:#333,stroke-width:2px
-    style MOVE fill:#f9f9f9,stroke:#333,stroke-width:2px
+    COMP_TEST --> UNIT_PTR
+    COMP_TEST --> UNIT_STR
+    COMP_TEST --> UNITS_MGR
+    
+    GPIO_TEST --> UNIT_PTR
+    GPIO_TEST --> UNIT_STR
+    GPIO_TEST --> UNITS_MGR
+    
+    UART_TEST --> UNIT_PTR
+    UART_TEST --> UNIT_STR
+    UART_TEST --> UNITS_MGR
+    
+    COMP_TEST --> GET_INST
+    COMP_TEST --> IS_HAL
+    
+    GPIO_TEST --> GET_INST
+    GPIO_TEST --> IS_HAL
+    
+    UART_TEST --> GET_INST
+    UART_TEST --> IS_HAL
+    UART_TEST --> INIT_SERIAL
 ```
 
-**Sources:** [pio_project/test/unit_unified_test.cpp:36-169]()
+**Test Base Class Architecture**
 
-### Validation Checks
+Each test base class extends `::testing::TestWithParam<TP>` to support parameterized testing. All three classes share common members (`unit`, `ustr`, `Units`) and require derived classes to implement `get_instance()` and `is_using_hal()`. The UART variant adds `init_serial()` for configuring the serial port. A static assertion ensures that template parameter `U` derives from `m5::unit::Component`.
 
-The `each_unit_test<U>()` template function performs the following validations:
-
-| Check | Purpose | Assertion |
-|-------|---------|-----------|
-| **Instance Creation** | Component can be instantiated | `EXPECT_TRUE((bool)unit)` |
-| **Static Address Match** | Class and instance return same address | `EXPECT_EQ(U::DEFAULT_ADDRESS, unit->address())` |
-| **Name Match** | Class and instance return same name | `EXPECT_STREQ(U::name, unit->deviceName())` |
-| **UID Match** | Class and instance return same identifier | `EXPECT_EQ(U::uid, unit->identifier())` |
-| **Attribute Match** | Class and instance return same attributes | `EXPECT_EQ(U::attr, unit->attribute())` |
-| **Unique UID** | No duplicate identifiers across all units | `EXPECT_NE(unit->identifier(), e->identifier())` |
-| **Move Constructor** | Component supports move construction | `U mc(std::move(tmp))` compiles and runs |
-| **Move Assignment** | Component supports move assignment | `mc2 = std::move(mc)` compiles and runs |
-
-**Sources:** [pio_project/test/unit_unified_test.cpp:48-80]()
-
-### Tested Unit Categories
-
-The test validates all components from 16 categories:
-
-**Unit Categories Tested:**
-
-- **ENV** (9 units): `UnitSCD40`, `UnitSCD41`, `UnitSHT30`, `UnitQMP6988`, `UnitENV3`, `UnitBME688`, `UnitSGP30`, `UnitSHT40`, `UnitBMP280`, `UnitENV4`
-- **METER** (8 units): `UnitADS1113`, `UnitADS1114`, `UnitADS1115`, `UnitEEPROM`, `UnitAmeter`, `UnitVmeter`, `UnitKmeterISO`, `UnitDualKmeter`
-- **HUB** (1 unit): `UnitPCA9548AP`
-- **GESTURE** (1 unit): `UnitPAJ7620U2`
-- **HEART** (2 units): `UnitMAX30100`, `UnitMAX30102`
-- **TOF** (2 units): `UnitVL53L0X`, `UnitVL53L1X`
-- **WEIGHT** (2 units): `UnitWeightI2C`, `UnitMiniScales`
-- **ANADIG** (5 units): `UnitMCP4725`, `UnitGP8413`, `UnitADS11XX`, `UnitADS1110`, `UnitADS1100`
-- **COLOR** (1 unit): `UnitTCS34725`
-- **THERMO** (3 units): `UnitMLX90614`, `UnitMLX90614BAA`, `UnitNCIR2`
-- **DISTANCE** (1 unit): `UnitRCWL9620`
-- **EXTIO** (1 unit): `UnitExtIO2`
-- **INFRARED** (1 unit): `UnitSTHS34PF80`
-- **CRYPTO** (2 units): `UnitATECC608B`, `UnitATECC608B_TNGTLS`
-- **RFID** (2 units): `UnitMFRC522`, `UnitWS1850S`
-- **KEYBOARD** (4 units): `UnitKeyboard`, `UnitKeyboardBitwise`, `UnitCardKB`, `UnitFacesQWERTY`
-
-**Sources:** [pio_project/test/unit_unified_test.cpp:87-163]()
+**Sources:** [src/googletest/test_template.hpp:56-110](), [src/googletest/test_template.hpp:112-171](), [src/googletest/test_template.hpp:173-226]()
 
 ---
 
-## Running Tests
+### ComponentTestBase: I2C Testing
 
-### PlatformIO Test Configuration
+`ComponentTestBase<U, TP>` provides infrastructure for testing I2C-based components with support for both Arduino Wire and M5HAL backends.
 
-Tests are configured in [pio_project/platformio.ini:1-274](). The test framework is specified globally and inherited by all test environments.
+```mermaid
+sequenceDiagram
+    participant Test as "Derived Test Class"
+    participant Base as "ComponentTestBase"
+    participant Fixture as "SetUp()"
+    participant Unit as "Component Instance"
+    participant Mgr as "UnitUnified Manager"
+    participant Backend as "Wire or M5HAL"
+    
+    Test->>Base: Test execution starts
+    Base->>Fixture: SetUp() called by GoogleTest
+    
+    Fixture->>Base: get_instance()
+    Base-->>Fixture: U* (component instance)
+    
+    Fixture->>Unit: Assign to unique_ptr
+    
+    alt Instance creation failed
+        Fixture->>Test: FAIL() and GTEST_SKIP()
+    end
+    
+    Fixture->>Base: is_using_hal()
+    Base-->>Fixture: true/false
+    
+    alt Using M5HAL
+        Fixture->>Backend: M5.getPin(port_a_sda/scl)
+        Fixture->>Backend: m5::hal::bus::i2c::getBus(cfg)
+        Fixture->>Mgr: Units.add(*unit, i2c_bus)
+    else Using Wire
+        Fixture->>Mgr: Units.add(*unit, Wire)
+    end
+    
+    Fixture->>Mgr: Units.begin()
+    
+    alt begin() failed
+        Fixture->>Test: FAIL() and GTEST_SKIP()
+    end
+    
+    Fixture-->>Test: Test body executes
+    
+    Test->>Base: TearDown() called
+```
 
-**Global Test Settings:**
+**ComponentTestBase Test Lifecycle**
+
+GoogleTest calls `SetUp()` before each test. The method invokes `get_instance()` to create the component, constructs a description string using the device name and backend type, then calls the virtual `begin()` method. For M5HAL backend, it retrieves port A pins and creates an I2C bus configuration. For Wire backend, it uses the global `Wire` instance. Both paths register the component with `Units.add()` and initialize with `Units.begin()`. Any failure results in `FAIL()` and `GTEST_SKIP()` to abort the test gracefully.
+
+**Sources:** [src/googletest/test_template.hpp:66-100]()
+
+---
+
+### GPIOComponentTestBase: GPIO Testing
+
+`GPIOComponentTestBase<U, TP>` enables testing of GPIO-based units that use RMT (Remote Control Transceiver) for pulse measurement or digital I/O.
+
+**Pin Selection Strategy:**
+
+| Priority | Port | Pins | Fallback Condition |
+|----------|------|------|-------------------|
+| Primary | Port B | `port_b_in`, `port_b_out` | Preferred |
+| Fallback | Port A | `port_a_pin1`, `port_a_pin2` | If Port B unavailable |
+
+The implementation attempts to use Port B GPIO pins first. If Port B is unavailable (pin numbers < 0), it terminates Wire and falls back to Port A pins. This is necessary because some M5Stack devices share I2C and GPIO functionality on overlapping pins.
+
+**Sources:** [src/googletest/test_template.hpp:142-161]()
+
+---
+
+### UARTComponentTestBase: UART Testing
+
+`UARTComponentTestBase<U, TP>` supports testing of UART-based components. Unlike I2C and GPIO tests, UART tests require an additional virtual method `init_serial()` to configure the `HardwareSerial` instance.
+
+#### UART Test Members
+
+```cpp
+std::string ustr{};                    // Device description
+std::unique_ptr<U> unit{};             // Component instance
+m5::unit::UnitUnified Units;           // Manager
+HardwareSerial* serial{};              // Serial port pointer
+```
+
+The `begin()` method calls `init_serial()` to obtain a configured `HardwareSerial*`, then registers the component: `Units.add(*unit, *serial)`. M5HAL support for UART is marked as TODO and currently returns `false`.
+
+**Sources:** [src/googletest/test_template.hpp:183-226]()
+
+---
+
+## Component Validation Pattern
+
+### The each_unit_test Function Template
+
+The `each_unit_test<U>()` function template validates component properties and ensures unique identifiers across all units. This pattern is applied to all 40+ unit types in the library.
+
+```mermaid
+graph TD
+    START["each_unit_test<U>()"]
+    
+    SCOPED["SCOPED_TRACE(U::name)<br/>Add unit name to trace"]
+    
+    CREATE["U* unit = new U()<br/>Instantiate component"]
+    
+    CHECK_PTR["EXPECT_TRUE((bool)unit)<br/>Verify allocation"]
+    
+    LOG["M5_LOGI address/uid/name"]
+    
+    STATIC_INST["Compare static vs instance<br/>━━━━━━━━━━━━━━━━━━━━<br/>DEFAULT_ADDRESS == address()<br/>name == deviceName()<br/>uid == identifier()<br/>attr == attribute()"]
+    
+    EXPECT_EQ["EXPECT_EQ for each property"]
+    
+    DUP_CHECK["Loop through vec<br/>Check for duplicate UIDs"]
+    
+    EXPECT_NE["EXPECT_NE(uid, existing_uid)<br/>Ensure uniqueness"]
+    
+    MOVE_TEST["Test move semantics<br/>━━━━━━━━━━━━━━━━━━━━<br/>Move constructor<br/>Move assignment"]
+    
+    PUSH["vec.push_back(unit)<br/>Store for future comparisons"]
+    
+    END["Return"]
+    
+    START --> SCOPED
+    SCOPED --> CREATE
+    CREATE --> CHECK_PTR
+    CHECK_PTR --> LOG
+    LOG --> STATIC_INST
+    STATIC_INST --> EXPECT_EQ
+    EXPECT_EQ --> DUP_CHECK
+    DUP_CHECK --> EXPECT_NE
+    EXPECT_NE --> MOVE_TEST
+    MOVE_TEST --> PUSH
+    PUSH --> END
+```
+
+**each_unit_test Validation Flow**
+
+The function performs five validation checks: pointer validity after instantiation, static/instance property consistency, unique identifier collision detection across all previously tested units, move semantics verification, and storage in a global vector for subsequent duplicate checks. This ensures that every unit component has correct static properties, unique identifiers, and proper C++ move support.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:48-80]()
+
+---
+
+### Property Consistency Validation
+
+Each component declares static class members that should match instance method return values:
+
+| Static Member | Instance Method | Purpose |
+|---------------|-----------------|---------|
+| `U::DEFAULT_ADDRESS` | `unit->address()` | I2C address |
+| `U::name` | `unit->deviceName()` | Human-readable name |
+| `U::uid` | `unit->identifier()` | 32-bit unique identifier |
+| `U::attr` | `unit->attribute()` | Attribute flags |
+
+The test uses `EXPECT_EQ()` and `EXPECT_STREQ()` to verify these properties match:
+
+```cpp
+EXPECT_EQ(+U::DEFAULT_ADDRESS, unit->address());
+EXPECT_STREQ(U::name, unit->deviceName());
+EXPECT_EQ(U::uid, unit->identifier());
+EXPECT_EQ(U::attr, unit->attribute());
+```
+
+The unary plus operator `+` on `DEFAULT_ADDRESS` ensures integer promotion for comparison.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:56-62]()
+
+---
+
+### Unique Identifier Validation
+
+The global vector `std::vector<m5::unit::Component*> vec` accumulates all tested components. For each new unit, the test iterates through existing components and asserts no UID collision:
+
+```cpp
+for (auto&& e : vec) {
+    EXPECT_NE(unit->identifier(), e->identifier()) 
+        << unit->deviceName() << " / " << e->deviceName();
+}
+```
+
+The stream output operator provides diagnostic information when a collision occurs, displaying both device names involved.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:64-67]()
+
+---
+
+### Move Semantics Verification
+
+Components must support move construction and move assignment for efficient transfer of ownership:
+
+```cpp
+U tmp;
+U mc(std::move(tmp));        // Move constructor
+U mc2;
+mc2 = std::move(mc);         // Move assignment
+```
+
+This test ensures components properly implement move semantics, which is critical for operations like `std::vector::emplace_back()` and transferring component ownership.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:69-77]()
+
+---
+
+### Complete Unit Test Execution
+
+The `TEST(UnitUnified, EachUnit)` test case applies `each_unit_test<>` to all supported unit types:
+
+```mermaid
+graph LR
+    subgraph "Environmental Units"
+        ENV1["UnitSCD40/41"]
+        ENV2["UnitSHT30/40"]
+        ENV3["UnitENV3/4"]
+        ENV4["UnitBME688"]
+        ENV5["UnitQMP6988"]
+        ENV6["UnitSGP30"]
+        ENV7["UnitBMP280"]
+    end
+    
+    subgraph "Measurement Units"
+        METER1["UnitADS11XX Series"]
+        METER2["UnitAmeter/Vmeter"]
+        METER3["UnitKmeterISO"]
+        METER4["UnitDualKmeter"]
+        METER5["UnitEEPROM"]
+    end
+    
+    subgraph "Hub & Specialized"
+        HUB["UnitPCA9548AP"]
+        GESTURE["UnitPAJ7620U2"]
+        HEART["UnitMAX30100/102"]
+        TOF["UnitVL53L0X/1X"]
+        WEIGHT["UnitWeightI2C"]
+        COLOR["UnitTCS34725"]
+    end
+    
+    subgraph "Interface Units"
+        RFID["UnitMFRC522/WS1850S"]
+        KEYBOARD["UnitKeyboard variants"]
+        CRYPTO["UnitATECC608B"]
+        THERMO["UnitMLX90614"]
+        DISTANCE["UnitRCWL9620"]
+        EXTIO["UnitExtIO2"]
+        INFRARED["UnitSTHS34PF80"]
+    end
+    
+    EACH["each_unit_test<U>()"]
+    
+    ENV1 --> EACH
+    ENV2 --> EACH
+    ENV3 --> EACH
+    ENV4 --> EACH
+    ENV5 --> EACH
+    ENV6 --> EACH
+    ENV7 --> EACH
+    
+    METER1 --> EACH
+    METER2 --> EACH
+    METER3 --> EACH
+    METER4 --> EACH
+    METER5 --> EACH
+    
+    HUB --> EACH
+    GESTURE --> EACH
+    HEART --> EACH
+    TOF --> EACH
+    WEIGHT --> EACH
+    COLOR --> EACH
+    
+    RFID --> EACH
+    KEYBOARD --> EACH
+    CRYPTO --> EACH
+    THERMO --> EACH
+    DISTANCE --> EACH
+    EXTIO --> EACH
+    INFRARED --> EACH
+```
+
+**Unit Test Coverage**
+
+The test validates 40+ unit types organized by category: 8 environmental sensors, 5 measurement units, 6 hub/specialized sensors, and 7 interface/communication units. After all tests complete, the vector is cleaned up with `delete e` and `vec.clear()`.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:85-169]()
+
+---
+
+## Periodic Measurement Testing
+
+The `test_periodic_measurement()` helper function validates that periodic measurement components update at their configured intervals with acceptable tolerance.
+
+### Function Signatures
+
+```cpp
+// Full signature with timeout
+template <class U>
+uint32_t test_periodic_measurement(
+    U* unit, 
+    const uint32_t times,           // Number of updates to collect
+    const uint32_t tolerance,       // Acceptable deviation (ms)
+    const uint32_t timeout_duration,// Max wait time (ms)
+    void (*callback)(U*),           // Optional callback per update
+    const bool skip_after_test      // Skip EXPECT checks
+)
+
+// Overload: auto-calculate timeout
+template <class U>
+uint32_t test_periodic_measurement(
+    U* unit,
+    const uint32_t times = 8,
+    const uint32_t tolerance = 1,
+    void (*callback)(U*) = nullptr,
+    const bool skip_after_test = false
+)
+
+// Overload: simplified with defaults
+template <class U>
+uint32_t test_periodic_measurement(
+    U* unit,
+    const uint32_t times = 8,
+    void (*callback)(U*) = nullptr,
+    const bool skip_after_test = false
+)
+```
+
+**Sources:** [src/googletest/test_helper.hpp:22-83]()
+
+---
+
+### Timing Validation Algorithm
+
+```mermaid
+sequenceDiagram
+    participant Test as "Test Code"
+    participant Helper as "test_periodic_measurement"
+    participant Unit as "Component"
+    participant Timer as "Timing Logic"
+    
+    Test->>Helper: Call with unit, times=8
+    Helper->>Unit: unit->interval()
+    Helper->>Timer: timeout_at = millis() + timeout
+    Helper->>Timer: prev = unit->updatedMillis()
+    
+    loop While cnt > 0 && !timeout
+        Helper->>Unit: unit->update()
+        
+        alt unit->updated()
+            Helper->>Unit: um = unit->updatedMillis()
+            
+            alt prev != 0
+                Helper->>Timer: duration = um - prev
+                Helper->>Timer: avg += duration
+                Helper->>Timer: avgCnt++
+            end
+            
+            Helper->>Timer: prev = um
+            Helper->>Timer: cnt--
+            
+            opt callback provided
+                Helper->>Test: callback(unit)
+            end
+        end
+        
+        Helper->>Helper: std::this_thread::yield()
+    end
+    
+    alt !skip_after_test
+        Helper->>Helper: EXPECT_EQ(cnt, 0)
+        Helper->>Helper: EXPECT_EQ(avgCnt, times-1)
+        Helper->>Timer: avg /= avgCnt
+        Helper->>Helper: EXPECT_LE(avg, interval+tolerance)
+    end
+    
+    Helper-->>Test: Return average interval
+```
+
+**Periodic Measurement Test Flow**
+
+The function polls `unit->update()` until collecting the specified number of updates or reaching timeout. It measures time differences between consecutive `updatedMillis()` values, accumulates them in `avg`, and counts successful measurements in `avgCnt`. After collection, it verifies that all updates occurred (`cnt == 0`), calculates the average interval, and asserts it's within tolerance of the configured interval. The callback parameter allows custom validation logic per update.
+
+**Sources:** [src/googletest/test_helper.hpp:22-74]()
+
+---
+
+## Test Build Matrix
+
+The PlatformIO configuration defines 14 test environments, each targeting a specific M5Stack hardware platform:
+
+| Environment | Board | Platform | Special Configuration |
+|-------------|-------|----------|----------------------|
+| `test_Core` | m5stack-grey | espressif32 @6.8.1 | Standard Core |
+| `test_Core2` | m5stack-core2 | espressif32 @6.8.1 | Touch display |
+| `test_CoreS3` | m5stack-cores3 | espressif32 @6.8.1 | ESP32-S3 |
+| `test_Fire` | m5stack-fire | espressif32 @6.8.1 | With PSRAM |
+| `test_StampS3` | m5stack-stamps3 | espressif32 @6.8.1 | Compact module |
+| `test_Dial` | m5stack-stamps3 | espressif32 @6.8.1 | + M5Dial library |
+| `test_AtomMatrix` | m5stack-atom | espressif32 @6.8.1 | LED matrix |
+| `test_AtomS3` | m5stack-atoms3 | espressif32 @6.8.1 | Atom S3 |
+| `test_AtomS3R` | m5stack-atoms3r | espressif32 @6.8.1 | Custom JSON |
+| `test_NanoC6` | m5stack-nanoc6 | espressif32 git | ESP32-C6, Custom JSON |
+| `test_StickCPlus` | m5stick-c | espressif32 @6.8.1 | Stick form factor |
+| `test_StickCPlus2` | m5stick-cplus2 | espressif32 @6.8.1 | Custom JSON |
+| `test_Paper` | m5stack-fire | espressif32 @6.8.1 | E-paper display |
+| `test_CoreInk` | m5stack-coreink | espressif32 @6.8.1 | E-ink display |
+
+### Custom Board Definitions
+
+Three boards require custom JSON board definitions located in `pio_project/boards/`:
+
+1. **m5stack-atoms3r.json** - AtomS3R with 8MB flash, USB CDC on boot
+2. **m5stack-nanoc6.json** - NanoC6 with ESP32-C6 MCU, 4MB flash
+3. **m5stick-cplus2.json** - StickCPlus2 with 8MB flash, PSRAM support
+
+Each JSON defines build flags, memory configuration, upload parameters, and MCU variant.
+
+**Sources:** [pio_project/platformio.ini:205-273](), [pio_project/boards/m5stack-atoms3r.json:1-42](), [pio_project/boards/m5stack-nanoc6.json:1-34](), [pio_project/boards/m5stick-cplus2.json:1-41]()
+
+---
+
+## Test Execution Configuration
+
+### Test Framework Settings
+
+The base `[env]` section and `[m5base]` section configure test execution parameters:
 
 ```ini
 [env]
 test_framework = googletest
 test_build_src = true
-```
 
-**Test-Specific Base Configuration:**
-
-```ini
 [m5base]
+monitor_speed = 115200
 test_speed = 115200
 test_filter = embedded/test_update
 test_ignore = native/*
 ```
 
-**Test Framework Dependency:**
+| Setting | Value | Purpose |
+|---------|-------|---------|
+| `test_framework` | `googletest` | Use GoogleTest framework |
+| `test_build_src` | `true` | Compile source files with tests |
+| `monitor_speed` | `115200` | Serial monitor baud rate |
+| `test_speed` | `115200` | Test output baud rate |
+| `test_filter` | `embedded/test_update` | Include only embedded tests |
+| `test_ignore` | `native/*` | Exclude native platform tests |
 
-```ini
-[test_fw]
-lib_deps = google/googletest@1.12.1
-```
+The `lib_deps` section includes GoogleTest 1.12.1 and all M5Unit-* dependencies required for testing components.
 
-**Sources:** [pio_project/platformio.ini:10-11](), [pio_project/platformio.ini:49-51](), [pio_project/platformio.ini:188-189]()
-
-### Test Environment Matrix
-
-M5UnitUnified provides test environments for 14 M5Stack devices. Each environment extends the base configuration and adds GoogleTest as a dependency.
-
-**Test Environment Structure:**
-
-| Environment | Board | Extends | GoogleTest |
-|-------------|-------|---------|------------|
-| `env:test_Core` | m5stack-grey | Core, option_release | ✓ |
-| `env:test_Core2` | m5stack-core2 | Core2, option_release | ✓ |
-| `env:test_CoreS3` | m5stack-cores3 | CoreS3, option_release | ✓ |
-| `env:test_Fire` | m5stack-fire | Fire, option_release | ✓ |
-| `env:test_StampS3` | m5stack-stamps3 | StampS3, option_release | ✓ |
-| `env:test_Dial` | m5stack-stamps3 | Dial, option_release | ✓ |
-| `env:test_AtomMatrix` | m5stack-atom | AtomMatrix, option_release | ✓ |
-| `env:test_AtomS3` | m5stack-atoms3 | AtomS3, option_release | ✓ |
-| `env:test_AtomS3R` | m5stack-atoms3r | AtomS3R, option_release | ✓ |
-| `env:test_NanoC6` | m5stack-nanoc6 | NanoC6, option_release | ✓ |
-| `env:test_StickCPlus` | m5stick-c | StickCPlus, option_release | ✓ |
-| `env:test_StickCPlus2` | m5stick-cplus2 | StickCPlus2, option_release | ✓ |
-| `env:test_Paper` | m5stack-fire | Paper, option_release | ✓ |
-| `env:test_CoreInk` | m5stack-coreink | CoreInk, option_release | ✓ |
-
-**Sources:** [pio_project/platformio.ini:205-273]()
-
-### Running Tests via PlatformIO
-
-**Run all tests on a specific device:**
-```bash
-pio test -e test_CoreS3
-```
-
-**Run all tests on all devices:**
-```bash
-pio test
-```
-
-**Run with verbose output:**
-```bash
-pio test -e test_AtomS3 -v
-```
-
-**Filter specific tests:**
-```bash
-pio test -e test_Core --filter="*/EachUnit/*"
-```
-
-**Upload and monitor:**
-```bash
-pio test -e test_Core2 --upload-port /dev/ttyUSB0
-```
-
-### Test Output
-
-Tests produce GoogleTest-formatted output with test results, assertions, and timing information:
-
-```
-[----------] 1 test from UnitUnified
-[ RUN      ] UnitUnified.EachUnit
-[       OK ] UnitUnified.EachUnit (125 ms)
-[----------] 1 test from UnitUnified (125 ms total)
-
-[==========] 1 test from 1 test suite ran. (125 ms total)
-[  PASSED  ] 1 test.
-```
+**Sources:** [pio_project/platformio.ini:7-11](), [pio_project/platformio.ini:45-52](), [pio_project/platformio.ini:188-190]()
 
 ---
 
-## CI/CD Integration
+## Summary
 
-Testing is integrated into the GitHub Actions workflow alongside code formatting and linting checks. See [CI/CD Pipeline](#8.1) for complete CI/CD documentation.
+The M5UnitUnified testing infrastructure provides:
 
-**Test-Related CI Actions:**
+1. **GoogleTest Integration** - Version 1.12.1 with embedded support across 14 M5Stack platforms
+2. **Test Base Classes** - `ComponentTestBase`, `GPIOComponentTestBase`, `UARTComponentTestBase` for protocol-specific testing
+3. **Global Fixture** - `GlobalFixture<FREQ, WNUM>` for Wire initialization
+4. **Validation Pattern** - `each_unit_test<U>()` verifies property consistency and unique identifiers
+5. **Timing Helpers** - `test_periodic_measurement()` validates update intervals
+6. **Build Matrix** - 14 test environments with hardware-specific configurations
+7. **Custom Boards** - JSON definitions for AtomS3R, NanoC6, StickCPlus2
 
-| Workflow | Trigger | Purpose |
-|----------|---------|---------|
-| clang-format | Push, PR | Validates C++ formatting in `src/`, `examples/`, `test/` |
-| Arduino Lint | Push, PR | Validates library structure compliance |
-| Doxygen | Release | Generates API documentation from test annotations |
-
-The test code itself follows the same formatting standards enforced by `.clang-format` and is included in the clang-format check workflow.
-
-**Sources:** [pio_project/platformio.ini:1-274]()
-
----
-
-## Test Directory Structure
-
-```
-pio_project/
-├── test/
-│   ├── unit_unified_test.cpp       # Component validation tests
-│   └── embedded/
-│       └── test_update/            # Filtered by test_filter
-└── platformio.ini                  # Test configuration
-
-src/
-└── googletest/
-    ├── test_template.hpp            # GlobalFixture, base classes
-    └── test_helper.hpp              # test_periodic_measurement()
-```
-
-**Key Files:**
-
-- **[pio_project/test/unit_unified_test.cpp:1-170]()** - Main test suite validating all 40+ component types
-- **[src/googletest/test_template.hpp:1-231]()** - Test framework with GlobalFixture and base classes
-- **[src/googletest/test_helper.hpp:1-89]()** - Helper functions for periodic measurement testing
-- **[pio_project/platformio.ini:10-11]()** - GoogleTest framework configuration
-- **[pio_project/platformio.ini:188-189]()** - Test framework dependency specification
-
-**Sources:** [pio_project/test/unit_unified_test.cpp:1-9](), [src/googletest/test_template.hpp:1-11](), [src/googletest/test_helper.hpp:1-10]()
+For detailed guidance on writing unit tests, see [Writing Unit Tests](#7.2). For information on component validation tests, see [Component Validation Tests](#7.3).

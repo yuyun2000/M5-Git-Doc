@@ -13,675 +13,501 @@ The following files were used as context for generating this wiki page:
 - [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
 - [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
 - [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
 - [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
 - [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
 
 
-This page provides a comprehensive overview of the M5UnitUnified library's public API. It documents the core classes, their relationships, and common usage patterns for integrating M5Stack sensor units into your applications.
+This document provides a comprehensive reference for all public classes, methods, and types in the M5UnitUnified library. The API is organized into three primary layers: the Component system for individual units, the UnitUnified manager for centralized control, and the Adapter abstractions for hardware communication.
 
-For detailed method-level documentation, see:
-- Component base class methods: [Component API](#9.1)
-- UnitUnified manager methods: [UnitUnified API](#9.2)
-- Communication adapter interfaces: [Adapter APIs](#9.3)
+For usage patterns and integration examples, see [Usage Patterns](#5). For detailed implementation of communication protocols, see [Communication Protocols](#4). For the underlying architecture, see [Core Architecture](#3).
 
-For implementation examples, see [Usage Patterns](#5).
+## API Organization
 
----
+The M5UnitUnified API is structured into three subsystems, each documented in dedicated subsections:
 
-## Namespace Organization
+- **[Component API](#9.1)**: Base class methods for individual unit lifecycle, properties, I/O operations, and parent-child relationships
+- **[UnitUnified API](#9.2)**: Manager class methods for registration, initialization, and batch updates
+- **[Adapter APIs](#9.3)**: Hardware abstraction interfaces for I2C, GPIO, UART, and SPI communication
 
-The M5UnitUnified library uses a hierarchical namespace structure to organize its classes and types:
-
-```mermaid
-graph TB
-    m5["m5<br/>(Top-level namespace)"]
-    unit["unit<br/>(Unit components)"]
-    types["types<br/>(Type definitions)"]
-    gpio["gpio<br/>(GPIO-specific types)"]
-    hal["hal<br/>(Hardware abstraction)"]
-    
-    m5 --> unit
-    unit --> types
-    unit --> gpio
-    m5 --> hal
-    
-    Component["Component<br/>(Base class)"]
-    UnitUnified["UnitUnified<br/>(Manager)"]
-    Adapter["Adapter<br/>(Communication base)"]
-    PeriodicMeasurementAdapter["PeriodicMeasurementAdapter<br/>(CRTP interface)"]
-    
-    unit --> Component
-    unit --> UnitUnified
-    unit --> Adapter
-    unit --> PeriodicMeasurementAdapter
-    
-    uid_t["uid_t<br/>(Unique identifier)"]
-    attr_t["attr_t<br/>(Attributes bitmask)"]
-    category_t["category_t<br/>(Unit category)"]
-    elapsed_time_t["elapsed_time_t<br/>(Millisecond timestamp)"]
-    
-    types --> uid_t
-    types --> attr_t
-    types --> category_t
-    types --> elapsed_time_t
-    
-    Mode["Mode<br/>(Pin mode enum)"]
-    pin_backup_t["pin_backup_t<br/>(GPIO register backup)"]
-    
-    gpio --> Mode
-    gpio --> pin_backup_t
-```
-
-**Primary namespaces:**
-- `m5::unit` - Contains all component and manager classes
-- `m5::unit::types` - Type aliases and enumerations
-- `m5::unit::gpio` - GPIO-specific functionality
-- `m5::hal` - Hardware abstraction layer (from M5HAL dependency)
-
-Sources: [src/M5UnitComponent.hpp:25-27](), [src/M5UnitUnified.hpp:32-40]()
-
----
-
-## Core Class Hierarchy
-
-The library's architecture centers on three primary class hierarchies:
+## Class Hierarchy Overview
 
 ```mermaid
 classDiagram
     class Component {
-        <<abstract>>
         +begin() bool
         +update(force) void
-        +assign(wire) bool
-        +assign(rx_pin, tx_pin) bool
-        +adapter() Adapter*
-        +address() uint8_t
+        +assign(...) bool
+        +add(child, channel) bool
+        +deviceName() const char*
         +identifier() uid_t
         +attribute() attr_t
-        +deviceName() const char*
+        +address() uint8_t
+        +adapter() Adapter*
+        +order() uint32_t
+        +channel() int16_t
         +updated() bool
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len) error_t
-        -_adapter shared_ptr~Adapter~
-        -_manager UnitUnified*
-        -_parent Component*
-        -_child Component*
-        -_next Component*
-        -_prev Component*
+        +inPeriodic() bool
     }
     
     class UnitUnified {
         +add(Component, TwoWire) bool
         +add(Component, rx_pin, tx_pin) bool
         +add(Component, HardwareSerial) bool
+        +add(Component, SPIClass, SPISettings) bool
         +add(Component, Bus*) bool
         +begin() bool
         +update(force) void
         +debugInfo() string
-        -_units vector~Component*~
-        -_registerCount uint32_t
     }
     
     class Adapter {
-        <<abstract>>
         +type() Type
-        +duplicate(addr) Adapter*
         +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len) error_t
-        #_impl unique_ptr~Impl~
-        #_type Type
+        +writeWithTransaction(data, len, exparam) error_t
+        +generalCall(data, len) error_t
+        +pinModeRX(mode) error_t
+        +pinModeTX(mode) error_t
+        +duplicate(addr) Adapter*
     }
     
     class AdapterI2C {
-        +AdapterI2C(TwoWire, addr, clock)
-        +AdapterI2C(Bus*, addr, clock)
         +address() uint8_t
         +setAddress(addr) void
         +clock() uint32_t
         +setClock(clock) void
         +scl() int16_t
         +sda() int16_t
-        -I2CImpl* impl()
+        +begin() bool
+        +end() bool
     }
     
     class AdapterGPIO {
-        +AdapterGPIO(rx_pin, tx_pin)
         +rx_pin() int8_t
         +tx_pin() int8_t
-        +pinModeRX(Mode) error_t
         +writeDigitalRX(high) error_t
-        +readAnalogRX(value) error_t
-        -GPIOImpl* impl()
+        +readDigitalRX(high) error_t
+        +writeAnalogRX(v) error_t
+        +readAnalogRX(v) error_t
+        +pulseInRX(duration, state, timeout) error_t
     }
     
     class AdapterUART {
-        +AdapterUART(HardwareSerial)
-        +available() size_t
-        +read() int
-        +write(data, len) size_t
-        -SerialImpl* impl()
+        +getSerial() HardwareSerial*
+    }
+    
+    class AdapterSPI {
+        +cs_pin() uint8_t
+        +beginTransaction() void
+        +endTransaction() void
     }
     
     class PeriodicMeasurementAdapter~Derived, MD~ {
-        <<CRTP interface>>
-        +startPeriodicMeasurement(args) bool
-        +stopPeriodicMeasurement() bool
+        +startPeriodicMeasurement(...) bool
+        +stopPeriodicMeasurement(...) bool
         +available() size_t
+        +empty() bool
+        +full() bool
         +oldest() MD
         +latest() MD
         +discard() void
         +flush() void
     }
     
+    UnitUnified "1" --> "*" Component : manages
+    Component "1" --> "1" Adapter : owns via shared_ptr
     Adapter <|-- AdapterI2C
     Adapter <|-- AdapterGPIO
     Adapter <|-- AdapterUART
-    Component o-- Adapter : uses
-    Component --o UnitUnified : managed by
-    Component o-- Component : parent-child
-    PeriodicMeasurementAdapter <.. Component : optional interface
+    Adapter <|-- AdapterSPI
+    Component <|.. PeriodicMeasurementAdapter : CRTP
 ```
 
-**Key relationships:**
-- `Component` is the abstract base class for all sensor units
-- `UnitUnified` manages multiple `Component` instances
-- `Component` uses `Adapter` for protocol-agnostic communication
-- Components can form parent-child hierarchies (hub topologies)
-- `PeriodicMeasurementAdapter` is a CRTP interface for time-series data
+**Sources:** [src/M5UnitComponent.hpp:37-588](), [src/M5UnitUnified.hpp:49-126](), [src/m5_unit_component/adapter_base.hpp:25-237]()
 
-Sources: [src/M5UnitComponent.hpp:35-588](), [src/M5UnitUnified.hpp:47-117](), [src/m5_unit_component/adapter_base.hpp:25-229](), [src/m5_unit_component/adapter_i2c.hpp:25-243]()
+## Core Type Definitions
 
----
+The library uses specific type aliases and enumerations for consistent type safety across all APIs.
 
-## Type System
-
-The library defines specialized types for improved type safety and code clarity:
+### Type Aliases
 
 | Type | Definition | Purpose |
-|------|-----------|---------|
-| `types::uid_t` | `uint32_t` | Unique identifier for each unit type (e.g., `0x12345678`) |
-| `types::attr_t` | `uint32_t` | Bitmask of unit capabilities (I2C/GPIO/UART access) |
-| `types::category_t` | `enum` | Unit category classification (ENV, METER, SENSOR, etc.) |
-| `types::elapsed_time_t` | `uint32_t` | Millisecond timestamps from system start |
-| `gpio::Mode` | `enum` | GPIO pin mode (Input, Output, InputPullup, etc.) |
+|------|------------|---------|
+| `types::uid_t` | `uint32_t` | Component unique identifier |
+| `types::attr_t` | `uint32_t` | Component attribute bits |
+| `types::elapsed_time_t` | `unsigned long` | Elapsed time in milliseconds |
 
-**Attribute bitmask flags:**
+### Attribute Constants
+
+Attribute bits are used to indicate which communication protocols a component supports:
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `types::attribute::AccessI2C` | `0x00000001` | I2C communication support |
+| `types::attribute::AccessGPIO` | `0x00000002` | GPIO communication support |
+| `types::attribute::AccessUART` | `0x00000004` | UART communication support |
+| `types::attribute::AccessSPI` | `0x00000008` | SPI communication support |
+
+**Sources:** [src/m5_unit_component/types.hpp:40-52]()
+
+### Adapter Type Enumeration
+
+The `Adapter::Type` enumeration identifies the communication protocol implemented by an adapter:
+
 ```cpp
-namespace m5::unit::types::attribute {
-    constexpr attr_t AccessI2C   = (1 << 0);  // Can communicate via I2C
-    constexpr attr_t AccessGPIO  = (1 << 1);  // Can communicate via GPIO
-    constexpr attr_t AccessUART  = (1 << 2);  // Can communicate via UART
-    // Additional flags defined in types.hpp
-}
+enum class Adapter::Type : uint8_t {
+    Unknown,
+    I2C,
+    GPIO,
+    UART,
+    SPI,
+};
 ```
 
-**Usage example:**
+**Sources:** [src/m5_unit_component/adapter_base.hpp:27-33]()
+
+### GPIO Mode Enumeration
+
+The `gpio::Mode` enumeration specifies pin configuration modes:
+
 ```cpp
-// Check if unit supports I2C communication
-if (component.canAccessI2C()) {
-    // Unit has AccessI2C attribute set
-}
+enum class gpio::Mode : uint8_t {
+    Input,
+    Output,
+    Pullup,
+    InputPullup,
+    Pulldown,
+    InputPulldown,
+    OpenDrain,
+    OutputOpenDrain,
+    Analog,
+    RmtRX = 0x80,  // RMT receiver mode
+    RmtTX,         // RMT transmitter mode
+    RmtRXTX,       // RMT transceiver mode
+};
 ```
 
-Sources: [src/m5_unit_component/types.hpp]()
+**Sources:** [src/m5_unit_component/types.hpp:61-75]()
 
----
+## Component Configuration Structure
 
-## Component Configuration
+Components are configured via the `component_config_t` structure passed to or retrieved from component instances:
 
-Each `Component` instance can be configured through the `component_config_t` structure:
+```mermaid
+classDiagram
+    class component_config_t {
+        +uint32_t clock
+        +uint32_t stored_size
+        +bool self_update
+        +uint8_t max_children
+    }
+    
+    class Component {
+        -component_config_t _component_cfg
+    }
+    
+    Component --> component_config_t : configures via
+    
+    note for component_config_t "clock: Communication frequency (default 100kHz)\nstored_size: Max periodic data to store (default 1)\nself_update: User manages update() calls (default false)\nmax_children: Max child units (default 0)"
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clock` | `uint32_t` | `100000` | Communication clock frequency in Hz |
+| `stored_size` | `uint32_t` | `1` | Maximum number of periodic measurement data samples to store |
+| `self_update` | `bool` | `false` | If true, user calls `update()` manually; if false, `UnitUnified` manages updates |
+| `max_children` | `uint8_t` | `0` | Maximum number of child units that can be connected (for hub units) |
+
+**Sources:** [src/M5UnitComponent.hpp:43-52]()
+
+## Return Value Conventions
+
+### Error Handling
+
+All adapter I/O operations return `m5::hal::error::error_t` enumeration values:
+
+| Value | Meaning |
+|-------|---------|
+| `m5::hal::error::error_t::OK` | Operation succeeded |
+| `m5::hal::error::error_t::I2C_BUS_ERROR` | I2C communication failure |
+| `m5::hal::error::error_t::UNKNOWN_ERROR` | Unspecified error |
+| `m5::hal::error::error_t::INVALID_ARGUMENT` | Invalid parameter provided |
+
+### Boolean Returns
+
+Component lifecycle and configuration methods return `bool`:
+- `true`: Operation succeeded
+- `false`: Operation failed
+
+**Sources:** [src/m5_unit_component/adapter_base.hpp:44-115]()
+
+## Component Static Properties
+
+Every derived component class must define three static properties that uniquely identify the unit type:
+
+```cpp
+class UnitCO2 : public Component {
+public:
+    static const types::uid_t uid;      // Unique 32-bit identifier
+    static const types::attr_t attr;    // Attribute bitmask
+    static const char name[];           // Human-readable name string
+};
+```
+
+These properties are accessed via virtual methods:
+- `deviceName()` returns the name string
+- `identifier()` returns the unique ID
+- `attribute()` returns the attribute bitmask
+- `category()` returns the unit category enum
+
+**Sources:** [src/M5UnitComponent.hpp:57-59](), [src/M5UnitComponent.hpp:118-137]()
+
+## Relationship Between API Layers
+
+```mermaid
+graph TB
+    subgraph "Application Layer"
+        USER["User Code<br/>setup() / loop()"]
+    end
+    
+    subgraph "Manager Layer - UnitUnified"
+        ADD["add(component, wire/gpio/uart/spi)"]
+        BEGIN["begin()"]
+        UPDATE["update()"]
+        DEBUG["debugInfo()"]
+    end
+    
+    subgraph "Component Layer"
+        COMP_BEGIN["Component::begin()"]
+        COMP_UPDATE["Component::update()"]
+        COMP_ASSIGN["Component::assign()"]
+        COMP_ADD["Component::add(child, ch)"]
+        COMP_PROPS["Component::deviceName()<br/>identifier()<br/>address()<br/>order()<br/>channel()<br/>updated()"]
+    end
+    
+    subgraph "I/O Layer - Component Methods"
+        READ["readRegister*()<br/>readWithTransaction()"]
+        WRITE["writeRegister*()<br/>writeWithTransaction()"]
+        GPIO_OPS["pinModeRX/TX()<br/>writeDigitalRX/TX()<br/>readAnalogRX/TX()<br/>pulseInRX/TX()"]
+    end
+    
+    subgraph "Adapter Layer"
+        ADAPTER["Adapter::readWithTransaction()<br/>Adapter::writeWithTransaction()<br/>Adapter::pinModeRX/TX()"]
+    end
+    
+    subgraph "Hardware Layer"
+        WIRE["TwoWire"]
+        SERIAL["HardwareSerial"]
+        SPI_HW["SPIClass"]
+        GPIO_HW["ESP-IDF GPIO/RMT"]
+        HAL["m5::hal::bus::Bus"]
+    end
+    
+    USER --> ADD
+    USER --> BEGIN
+    USER --> UPDATE
+    USER --> DEBUG
+    
+    ADD --> COMP_ASSIGN
+    BEGIN --> COMP_BEGIN
+    UPDATE --> COMP_UPDATE
+    
+    COMP_ADD --> COMP_ASSIGN
+    
+    READ --> ADAPTER
+    WRITE --> ADAPTER
+    GPIO_OPS --> ADAPTER
+    
+    ADAPTER --> WIRE
+    ADAPTER --> SERIAL
+    ADAPTER --> SPI_HW
+    ADAPTER --> GPIO_HW
+    ADAPTER --> HAL
+    
+    style USER fill:#f9f9f9
+    style ADD fill:#e1f5ff
+    style BEGIN fill:#e1f5ff
+    style UPDATE fill:#e1f5ff
+    style COMP_BEGIN fill:#fff5e1
+    style COMP_UPDATE fill:#fff5e1
+    style ADAPTER fill:#ffe1e1
+```
+
+**Sources:** [src/M5UnitUnified.hpp:49-126](), [src/M5UnitComponent.hpp:37-588](), [src/m5_unit_component/adapter_base.hpp:25-237]()
+
+## Pimpl Pattern in Adapters
+
+All adapter classes use the Pimpl (Pointer to Implementation) idiom to hide platform-specific details. The public `Adapter` interface delegates to a private `Adapter::Impl` subclass:
 
 ```mermaid
 graph LR
-    cfg["component_config_t"]
+    subgraph "Public Interface"
+        ADAPTER["Adapter"]
+    end
     
-    clock["clock<br/>uint32_t<br/>default: 100000"]
-    stored["stored_size<br/>uint32_t<br/>default: 1"]
-    self["self_update<br/>bool<br/>default: false"]
-    children["max_children<br/>uint8_t<br/>default: 0"]
+    subgraph "Private Implementation"
+        IMPL["Adapter::Impl"]
+        WIRE_IMPL["AdapterI2C::WireImpl"]
+        BUS_IMPL["AdapterI2C::BusImpl"]
+        GPIO_IMPL_V1["AdapterGPIO::GPIOImplV1"]
+        GPIO_IMPL_V2["AdapterGPIO::GPIOImplV2"]
+        UART_IMPL["AdapterUART::UARTImpl"]
+        SPI_IMPL["AdapterSPI::SPIClassImpl"]
+    end
     
-    cfg --> clock
-    cfg --> stored
-    cfg --> self
-    cfg --> children
+    ADAPTER --> IMPL
+    IMPL <|-- WIRE_IMPL
+    IMPL <|-- BUS_IMPL
+    IMPL <|-- GPIO_IMPL_V1
+    IMPL <|-- GPIO_IMPL_V2
+    IMPL <|-- UART_IMPL
+    IMPL <|-- SPI_IMPL
     
-    clock_desc["I2C clock frequency<br/>in Hz"]
-    stored_desc["Circular buffer size<br/>for periodic data"]
-    self_desc["Enable async updates<br/>via FreeRTOS task"]
-    children_desc["Maximum connected<br/>child units (hub)"]
-    
-    clock -.-> clock_desc
-    stored -.-> stored_desc
-    self -.-> self_desc
-    children -.-> children_desc
+    WIRE_IMPL --> WIRE["TwoWire*"]
+    BUS_IMPL --> BUS["m5::hal::bus::Bus*"]
+    GPIO_IMPL_V1 --> RMT_V1["ESP-IDF RMT v1"]
+    GPIO_IMPL_V2 --> RMT_V2["ESP-IDF RMT v2"]
+    UART_IMPL --> SERIAL["HardwareSerial*"]
+    SPI_IMPL --> SPI_CLASS["SPIClass*"]
 ```
 
-**Configuration pattern:**
-```cpp
-auto unit = UnitCO2();
-auto cfg = unit.component_config();
-cfg.clock = 400000;              // 400kHz I2C
-cfg.stored_size = 10;            // Store 10 measurements
-cfg.self_update = false;         // Manager calls update()
-unit.component_config(cfg);
-```
+The `Adapter` class stores a `std::unique_ptr<Impl>` and forwards all method calls to the implementation. This allows:
+1. Different hardware backends (Arduino vs M5HAL)
+2. Platform-specific optimizations
+3. Conditional compilation without exposing details
 
-Sources: [src/M5UnitComponent.hpp:41-50](), [src/M5UnitComponent.hpp:83-92]()
+**Sources:** [src/m5_unit_component/adapter_base.hpp:35-116](), [src/m5_unit_component/adapter_base.hpp:232-237]()
 
----
+## CRTP-Based Periodic Measurement Interface
 
-## Error Handling
-
-All communication operations return `m5::hal::error::error_t` enum values:
+Units that perform periodic measurements can inherit from `PeriodicMeasurementAdapter<Derived, MD>`, a CRTP (Curiously Recurring Template Pattern) interface class:
 
 ```mermaid
-graph TD
-    op["Communication Operation"]
-    check{"Check<br/>error_t"}
+classDiagram
+    class PeriodicMeasurementAdapter~Derived, MD~ {
+        <<interface>>
+        +startPeriodicMeasurement(...) bool
+        +stopPeriodicMeasurement(...) bool
+        +available() size_t
+        +empty() bool
+        +full() bool
+        +oldest() MD
+        +latest() MD
+        +discard() void
+        +flush() void
+    }
     
-    op --> check
+    class UnitSCD40 {
+        -CircularBuffer~Data~ _data
+        +start_periodic_measurement() bool
+        +stop_periodic_measurement() bool
+        +oldest_periodic_data() Data
+        +latest_periodic_data() Data
+    }
     
-    OK["error_t::OK<br/>Operation succeeded"]
-    I2C_ERR["error_t::I2C_BUS_ERROR<br/>I2C transaction failed"]
-    INVALID["error_t::INVALID_ARGUMENT<br/>Invalid parameters"]
-    UNKNOWN["error_t::UNKNOWN_ERROR<br/>Unspecified failure"]
+    PeriodicMeasurementAdapter <|.. UnitSCD40 : CRTP inheritance
     
-    check -->|Success| OK
-    check -->|I2C failure| I2C_ERR
-    check -->|Bad input| INVALID
-    check -->|Other| UNKNOWN
-    
-    retry["Retry logic"]
-    error_log["Error logging"]
-    
-    I2C_ERR --> retry
-    UNKNOWN --> error_log
+    note for UnitSCD40 "Derived class must implement:\n- start_periodic_measurement()\n- stop_periodic_measurement()\n- oldest_periodic_data()\n- latest_periodic_data()\n- std::unique_ptr<CircularBuffer<MD>> _data"
 ```
 
-**Error handling pattern:**
+The derived class must provide:
+1. `_data` member: `std::unique_ptr<m5::container::CircularBuffer<MD>>`
+2. `start_periodic_measurement(...)` method
+3. `stop_periodic_measurement(...)` method
+4. `oldest_periodic_data()` method
+5. `latest_periodic_data()` method
+6. Five virtual methods from the interface (implemented via macro)
+
+The `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` macro generates the required virtual method implementations automatically.
+
+**Sources:** [src/M5UnitComponent.hpp:607-687](), [src/M5UnitComponent.hpp:724-755]()
+
+## Helper Macros for Derived Classes
+
+Two builder macros simplify the creation of derived component classes:
+
+### M5_UNIT_COMPONENT_HPP_BUILDER
+
+Generates boilerplate for component-specific static properties and virtual method overrides:
+
 ```cpp
-// Direct error check
-auto err = component.writeWithTransaction(data, len);
-if (err != m5::hal::error::error_t::OK) {
-    M5_LIB_LOGE("Write failed: %d", (int)err);
-}
-
-// Boolean convenience methods
-if (!component.writeRegister8(reg, value)) {
-    // Operation failed
-}
-```
-
-**Common error codes:**
-- `OK` - Operation completed successfully
-- `I2C_BUS_ERROR` - I2C NACK or timeout
-- `INVALID_ARGUMENT` - Null pointer or invalid parameter
-- `UNKNOWN_ERROR` - Default failure state
-
-Sources: [src/M5UnitComponent.cpp:166-177](), [src/M5UnitComponent.cpp:192-202]()
-
----
-
-## Static Member Pattern
-
-Unit classes define three static members for identification and capabilities:
-
-```mermaid
-graph TB
-    subgraph "Every Unit Class"
-        uid["static const uid_t uid<br/>Unique 32-bit identifier"]
-        attr["static const attr_t attr<br/>Capability bitmask"]
-        name["static const char name[]<br/>Device name string"]
-    end
-    
-    subgraph "Component Base"
-        v_uid["virtual uid_t unit_identifier()"]
-        v_attr["virtual attr_t unit_attribute()"]
-        v_name["virtual const char* unit_device_name()"]
-    end
-    
-    subgraph "Public Access"
-        p_uid["uid_t identifier()"]
-        p_attr["attr_t attribute()"]
-        p_name["const char* deviceName()"]
-    end
-    
-    uid --> v_uid
-    attr --> v_attr
-    name --> v_name
-    
-    v_uid --> p_uid
-    v_attr --> p_attr
-    v_name --> p_name
-    
-    builder["M5_UNIT_COMPONENT_HPP_BUILDER<br/>macro generates boilerplate"]
-    builder -.-> uid
-    builder -.-> attr
-    builder -.-> name
-```
-
-**Implementation via builder macro:**
-```cpp
-// In derived unit class header
 class UnitCO2 : public Component {
     M5_UNIT_COMPONENT_HPP_BUILDER(UnitCO2, 0x62);
     // Expands to:
-    // static constexpr uint8_t DEFAULT_ADDRESS{0x62};
-    // static const types::uid_t uid;
-    // static const types::attr_t attr;
-    // static const char name[];
-    // ... and virtual function overrides
-};
-
-// In derived unit class implementation
-const types::uid_t UnitCO2::uid{0x87654321};
-const types::attr_t UnitCO2::attr{types::attribute::AccessI2C};
-const char UnitCO2::name[] = "UnitCO2";
-```
-
-Sources: [src/M5UnitComponent.hpp:52-58](), [src/M5UnitComponent.hpp:694-721]()
-
----
-
-## Communication API Pattern
-
-All three communication protocols follow a consistent transaction-based API:
-
-```mermaid
-sequenceDiagram
-    participant App as "Application"
-    participant Comp as "Component"
-    participant Adapt as "Adapter"
-    participant Impl as "Adapter::Impl"
-    participant HW as "Hardware<br/>(Wire/GPIO/Serial)"
-    
-    App->>Comp: writeRegister8(reg, value)
-    Note over Comp: Template method<br/>accepts uint8_t or uint16_t reg
-    
-    Comp->>Comp: selectChannel(channel)
-    Note over Comp: Recursive parent traversal<br/>for hub topologies
-    
-    Comp->>Adapt: writeWithTransaction(reg, &value, 1)
-    Adapt->>Impl: writeWithTransaction(reg, &value, 1)
-    
-    alt I2C
-        Impl->>HW: beginTransmission(addr)
-        Impl->>HW: write(reg)
-        Impl->>HW: write(value)
-        Impl->>HW: endTransmission()
-    else GPIO
-        Impl->>HW: digitalWrite(pin, value)
-    else UART
-        Impl->>HW: Serial.write(&value, 1)
-    end
-    
-    HW-->>Impl: return status
-    Impl-->>Adapt: error_t
-    Adapt-->>Comp: error_t
-    Comp-->>App: bool (success)
-```
-
-**Common I2C operations:**
-- `readWithTransaction(data, len)` - Read raw bytes
-- `writeWithTransaction(data, len)` - Write raw bytes
-- `readRegister8(reg, result, delay)` - Read 8-bit register
-- `writeRegister8(reg, value)` - Write 8-bit register
-- `readRegister16BE/LE(reg, result, delay)` - Read 16-bit register (big/little endian)
-- `writeRegister16BE/LE(reg, value)` - Write 16-bit register
-
-**Register templates:**
-```cpp
-// Supports both 8-bit and 16-bit register addresses
-template <typename Reg>
-bool readRegister(const Reg reg, uint8_t* rbuf, const size_t len, 
-                  const uint32_t delayMillis, const bool stop = true);
-```
-
-Sources: [src/M5UnitComponent.hpp:348-440](), [src/M5UnitComponent.cpp:179-280]()
-
----
-
-## Lifecycle Methods
-
-Components follow a standard lifecycle managed by `UnitUnified`:
-
-```mermaid
-stateDiagram-v2
-    [*] --> Constructed : new UnitXXX()
-    
-    Constructed --> Configured : component_config(cfg)
-    Configured --> Assigned : UnitUnified::add()
-    
-    note right of Assigned
-        Adapter created
-        Parent/children linked
-        _manager pointer set
-    end note
-    
-    Assigned --> Initialized : UnitUnified::begin()
-    
-    note right of Initialized
-        begin() called
-        Hardware initialized
-        _begun flag set
-    end note
-    
-    Initialized --> Updating : UnitUnified::update()
-    Updating --> Updating : update() loop
-    
-    note right of Updating
-        Periodic: update() called by manager
-        Self-update: update() called by FreeRTOS task
-    end note
-    
-    Updating --> [*] : Destruction
-```
-
-**Required overrides:**
-```cpp
-class MyUnit : public Component {
-public:
-    // Initialize hardware, start measurements
-    virtual bool begin() override {
-        // Return true if successful
-    }
-    
-    // Read sensor data, update internal state
-    virtual void update(const bool force = false) override {
-        // Set _updated flag when new data available
-    }
+    // - DEFAULT_ADDRESS constant
+    // - Static uid, attr, name declarations
+    // - Copy/move constructor/assignment declarations
+    // - Virtual method overrides for unit_device_name(), unit_identifier(), unit_attribute()
 };
 ```
 
-**Lifecycle guarantees:**
-- `begin()` called exactly once after assignment
-- `update()` called repeatedly only if `begin()` returned true
-- `update()` skipped for units with `self_update=true`
+### M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER
 
-Sources: [src/M5UnitComponent.hpp:96-112](), [src/M5UnitUnified.cpp:124-144]()
+Generates boilerplate for periodic measurement interface:
 
----
-
-## Parent-Child Relationships
-
-Components support hierarchical topologies for hub-based configurations:
-
-```mermaid
-graph TB
-    subgraph "Parent Unit (Hub)"
-        hub["UnitPaHub2<br/>_child pointer"]
-        hub_adapter["shared_ptr&lt;Adapter&gt;<br/>Reference count: 4"]
-    end
-    
-    subgraph "Child Units (Sensors)"
-        child0["UnitCO2<br/>_channel = 0<br/>_parent = hub"]
-        child1["UnitVmeter<br/>_channel = 1<br/>_parent = hub"]
-        child2["UnitHEART<br/>_channel = 2<br/>_parent = hub"]
-    end
-    
-    hub --> child0
-    child0 --> child1
-    child1 --> child2
-    
-    hub_adapter -.shares.-> child0
-    hub_adapter -.shares.-> child1
-    hub_adapter -.shares.-> child2
-    
-    child0_prev["_prev = nullptr"]
-    child0_next["_next = child1"]
-    
-    child1_prev["_prev = child0"]
-    child1_next["_next = child2"]
-    
-    child2_prev["_prev = child1"]
-    child2_next["_next = nullptr"]
-    
-    child0 --> child0_prev
-    child0 --> child0_next
-    child1 --> child1_prev
-    child1 --> child1_next
-    child2 --> child2_prev
-    child2 --> child2_next
-```
-
-**API methods:**
-- `add(Component& child, channel)` - Connect child to specific channel
-- `hasParent()` - Check if unit has a parent
-- `hasSiblings()` - Check if other units share the same parent
-- `hasChildren()` - Check if unit has connected children
-- `childrenSize()` - Count of connected children
-- `existsChild(channel)` - Check if channel is occupied
-- `child(channel)` - Get child at specific channel
-- `selectChannel(channel)` - Recursively configure hub chain
-
-**Usage pattern:**
 ```cpp
-// Create hub and sensors
-auto hub = UnitPaHub2();
-auto co2 = UnitCO2();
-auto vmeter = UnitVmeter();
-
-// Connect sensors to hub channels
-hub.add(co2, 0);
-hub.add(vmeter, 1);
-
-// Register only the hub - children registered automatically
-Units.add(hub, Wire);
-```
-
-Sources: [src/M5UnitComponent.hpp:234-272](), [src/M5UnitComponent.cpp:62-123]()
-
----
-
-## Periodic Measurement Interface
-
-Units with time-series data inherit from `PeriodicMeasurementAdapter` (CRTP pattern):
-
-```mermaid
-graph TB
-    subgraph "User Code"
-        app["Application"]
-    end
-    
-    subgraph "CRTP Interface"
-        crtp["PeriodicMeasurementAdapter&lt;UnitHEART, Data&gt;"]
-        start["startPeriodicMeasurement(interval)"]
-        stop["stopPeriodicMeasurement()"]
-        avail["available() -> size_t"]
-        oldest["oldest() -> Data"]
-        latest["latest() -> Data"]
-    end
-    
-    subgraph "Derived Implementation"
-        unit["UnitHEART : public Component,<br/>public PeriodicMeasurementAdapter"]
-        impl_start["start_periodic_measurement()"]
-        impl_stop["stop_periodic_measurement()"]
-        impl_data["oldest/latest_periodic_data()"]
-        buffer["unique_ptr&lt;CircularBuffer&lt;Data&gt;&gt; _data"]
-    end
-    
-    subgraph "Component Base"
-        comp["Component"]
-        updated["_updated flag"]
-        interval["_interval timestamp"]
-        periodic["_periodic flag"]
-    end
-    
-    app --> start
-    app --> avail
-    app --> latest
-    
-    crtp --> unit
-    start --> impl_start
-    oldest --> impl_data
-    
-    impl_start --> buffer
-    impl_data --> buffer
-    
-    unit -.inherits.-> comp
-    impl_start -.sets.-> periodic
-    impl_start -.configures.-> interval
-```
-
-**Required implementation:**
-```cpp
-class UnitHEART : public Component, 
-                  public PeriodicMeasurementAdapter<UnitHEART, Data> {
-    // Macro generates interface implementations
-    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(UnitHEART, Data);
-    
-protected:
-    // User implements these
-    bool start_periodic_measurement();
-    bool stop_periodic_measurement();
-    Data oldest_periodic_data() const;
-    Data latest_periodic_data() const;
-    
-    // Required data member
-    std::unique_ptr<m5::container::CircularBuffer<Data>> _data{};
+class UnitSCD40 : public Component, 
+                  public PeriodicMeasurementAdapter<UnitSCD40, UnitSCD40::Data> {
+    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(UnitSCD40, UnitSCD40::Data);
+    // Expands to:
+    // - Friend declaration for PeriodicMeasurementAdapter
+    // - oldest_periodic_data() implementation
+    // - latest_periodic_data() implementation
+    // - Five virtual method overrides for data management
 };
 ```
 
-**Usage pattern:**
-```cpp
-unit.startPeriodicMeasurement();  // Begin collecting data
+**Sources:** [src/M5UnitComponent.hpp:694-721](), [src/M5UnitComponent.hpp:724-755]()
 
-if (unit.updated()) {
-    auto data = unit.latest();    // Get most recent reading
-    // Process data...
+## Iterator Interface for Child Components
+
+Components that act as hubs (e.g., `UnitPaHub`) can iterate over their children using standard C++ iterator patterns:
+
+```cpp
+// Example: Iterate over all children of a hub component
+for (auto it = hub.childBegin(); it != hub.childEnd(); ++it) {
+    M5_LIB_LOGI("Child: %s on channel %d", it->deviceName(), it->channel());
 }
-
-size_t count = unit.available();  // Check buffer occupancy
 ```
 
-Sources: [src/M5UnitComponent.hpp:590-687](), [src/M5UnitComponent.hpp:724-755]()
+The iterator implementation is a forward iterator that traverses the linked list of sibling components:
 
----
+| Type | Description |
+|------|-------------|
+| `Component::child_iterator` | Non-const iterator type |
+| `Component::const_child_iterator` | Const iterator type |
 
-## Detailed API Documentation
+| Method | Return Type | Description |
+|--------|-------------|-------------|
+| `childBegin()` | `child_iterator` | Iterator to first child |
+| `childEnd()` | `child_iterator` | Iterator past last child |
 
-For complete method signatures, parameters, and usage examples:
+**Sources:** [src/M5UnitComponent.hpp:273-336]()
 
-- **[Component API](#9.1)** - Full Component class reference including:
-  - Lifecycle methods (`begin()`, `update()`)
-  - Communication methods (I2C, GPIO, UART)
-  - Property accessors
-  - Parent-child management
-  - Iterator interface
+## Transaction Guard Pattern
 
-- **[UnitUnified API](#9.2)** - UnitUnified manager reference including:
-  - Unit registration methods
-  - Batch operations (`begin()`, `update()`)
-  - Debugging utilities
+For adapters that require explicit transaction boundaries (e.g., SPI), use the `transaction_guard` RAII helper:
 
-- **[Adapter APIs](#9.3)** - Communication adapter reference including:
-  - AdapterI2C (TwoWire and M5HAL implementations)
-  - AdapterGPIO (RMT v1/v2 support)
-  - AdapterUART (HardwareSerial interface)
+```cpp
+{
+    transaction_guard guard(adapter);
+    // adapter->beginTransaction() called automatically
+    
+    adapter->writeWithTransaction(data, len);
+    adapter->readWithTransaction(buffer, size);
+    
+    // adapter->endTransaction() called automatically on scope exit
+}
+```
 
-Sources: [src/M5UnitComponent.hpp](), [src/M5UnitUnified.hpp](), [src/m5_unit_component/adapter_base.hpp](), [src/m5_unit_component/adapter_i2c.hpp]()
+The guard ensures `endTransaction()` is called even if an exception occurs, preventing deadlocks or bus hangs.
+
+**Sources:** [src/m5_unit_component/adapter_base.hpp:239-249]()

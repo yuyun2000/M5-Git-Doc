@@ -11,6 +11,8 @@ The following files were used as context for generating this wiki page:
 - [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
 - [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
 - [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
 - [src/m5_unit_component/adapter_gpio.cpp](src/m5_unit_component/adapter_gpio.cpp)
 - [src/m5_unit_component/adapter_gpio.hpp](src/m5_unit_component/adapter_gpio.hpp)
@@ -20,6 +22,8 @@ The following files were used as context for generating this wiki page:
 - [src/m5_unit_component/adapter_gpio_v2.hpp](src/m5_unit_component/adapter_gpio_v2.hpp)
 - [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
 - [src/m5_unit_component/identify_functions.hpp](src/m5_unit_component/identify_functions.hpp)
+- [src/m5_unit_component/pin.cpp](src/m5_unit_component/pin.cpp)
+- [src/m5_unit_component/pin.hpp](src/m5_unit_component/pin.hpp)
 - [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
@@ -263,6 +267,58 @@ This ensures that if RMT v2 is selected, no RMT v1 symbols (like `RMT_CHANNEL_0`
 
 The library provides a `pin_backup_t` class for temporarily reconfiguring GPIO pins while preserving their original settings. This is essential for scenarios where a pin must be temporarily repurposed (e.g., I2C SDA/SCL pins used for bit-banging reset sequences).
 
+### pin_backup_t Architecture
+
+```mermaid
+classDiagram
+    class pin_backup_t {
+        -uint32_t _io_mux_gpio_reg
+        -uint32_t _gpio_pin_reg
+        -uint32_t _gpio_func_out_reg
+        -uint32_t _gpio_func_in_reg
+        -int16_t _in_func_num
+        -int8_t _pin_num
+        -bool _gpio_enable
+        +pin_backup_t(int pin_num)
+        +setPin(int pin_num) void
+        +getPin() int8_t
+        +backup() void
+        +restore() void
+    }
+    
+    class AdapterI2C {
+        -pin_backup_t _backupSCL
+        -pin_backup_t _backupSDA
+        +pushPin() bool
+        +popPin() bool
+    }
+    
+    AdapterI2C o-- pin_backup_t : owns 2
+    
+    note for pin_backup_t "Saves/restores ESP32 GPIO register state:\n- IO_MUX configuration\n- GPIO pin matrix routing\n- Function input/output selection\n- Enable state"
+```
+
+**Sources:** [src/m5_unit_component/pin.hpp:19-47](), [src/m5_unit_component/adapter_i2c.hpp]()
+
+### Register Backup Mechanism
+
+The `pin_backup_t` class saves the complete state of an ESP32 GPIO pin by capturing multiple hardware register values:
+
+| Register Saved | Purpose | ESP32 Register |
+|---------------|---------|----------------|
+| `_io_mux_gpio_reg` | Pin multiplexer configuration (function select, drive strength, pull-up/down) | `GPIO_PIN_MUX_REG[pin_num]` |
+| `_gpio_pin_reg` | Pin-specific settings (interrupt type, wakeup enable) | `GPIO_PIN0_REG + (pin_num * 4)` |
+| `_gpio_func_out_reg` | Output function routing (which peripheral drives this pin) | `GPIO_FUNC0_OUT_SEL_CFG_REG + (pin_num * 4)` |
+| `_gpio_func_in_reg` | Input function routing (which pin feeds this peripheral signal) | `GPIO_FUNC0_IN_SEL_CFG_REG + (func_num * 4)` |
+| `_gpio_enable` | Output enable bit | `GPIO_ENABLE_REG` or `GPIO_ENABLE1_REG` |
+| `_in_func_num` | Peripheral input function number (if pin is routed to peripheral input) | Extracted from `_gpio_func_out_reg` |
+
+The `backup()` method at [src/m5_unit_component/pin.cpp:29-59]() reads all these registers and stores their values. The `restore()` method at [src/m5_unit_component/pin.cpp:61-102]() writes them back, ensuring the pin returns to its exact previous state.
+
+**Platform Support:** This implementation is specific to ESP32-series chips. ESP32-P4 uses a different register layout and is currently not supported (see `#if !defined(CONFIG_IDF_TARGET_ESP32P4)` guards).
+
+**Sources:** [src/m5_unit_component/pin.hpp:19-47](), [src/m5_unit_component/pin.cpp:22-102]()
+
 ### Use Case: I2C Pin Reconfiguration
 
 When a sensor requires a specific reset sequence that cannot be performed via standard I2C commands, the library can:
@@ -271,14 +327,50 @@ When a sensor requires a specific reset sequence that cannot be performed via st
 2. **Reconfigure** pins as GPIO outputs to drive reset signals
 3. **Restore** original I2C pin matrix routing
 
-This is implemented in `AdapterI2C` via `pin_backup_t` members `_backupSCL` and `_backupSDA`, with operations:
+This is implemented in `AdapterI2C` via `pin_backup_t` members `_backupSCL` and `_backupSDA`:
 
-- `pushPin()`: Saves current pin configuration at [src/m5_unit_component/adapter_i2c.cpp:361-376]()
-- `popPin()`: Restores saved configuration at [src/m5_unit_component/adapter_i2c.cpp:379-395]()
+```cpp
+// In AdapterI2C (Arduino builds only)
+pin_backup_t _backupSCL{};
+pin_backup_t _backupSDA{};
 
-**Note:** This functionality is currently only implemented for Arduino-based builds (`#if defined(ARDUINO)`). The actual `pin_backup_t` class implementation is not present in the provided source files but is referenced in the `AdapterI2C` class.
+bool pushPin() {
+    // Identify current SDA/SCL pins from GPIO matrix
+    _backupSCL.setPin(scl());
+    _backupSCL.backup();  // Save all register state
+    _backupSDA.setPin(sda());
+    _backupSDA.backup();
+    return true;
+}
 
-**Sources:** [src/m5_unit_component/adapter_i2c.cpp:361-395]()
+bool popPin() {
+    // Restore original I2C routing
+    _backupSCL.restore();
+    _backupSDA.restore();
+    _backupSCL.setPin(-1);
+    _backupSDA.setPin(-1);
+    return true;
+}
+```
+
+**Typical Usage Pattern:**
+1. Component detects need for non-I2C initialization sequence
+2. Call `adapter->pushPin()` to save I2C state
+3. Perform GPIO operations (e.g., toggle reset pin)
+4. Call `adapter->popPin()` to restore I2C functionality
+
+**Implementation Restriction:** This functionality is only available in Arduino-based builds (`#if defined(ARDUINO)`) because it relies on identifying I2C pins from the Arduino `Wire` object via GPIO matrix inspection at [src/m5_unit_component/adapter_i2c.cpp:23-59]().
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:361-395](), [src/m5_unit_component/pin.cpp:1-107]()
+
+### Future M5HAL Migration
+
+The current implementation directly manipulates ESP32 hardware registers. The comment at [src/m5_unit_component/pin.hpp:9]() indicates this functionality will eventually be migrated to the M5HAL abstraction layer, providing:
+- Consistent API across all supported platforms
+- Elimination of direct register access
+- Support for future ESP32 chip variants (e.g., ESP32-P4)
+
+**Sources:** [src/m5_unit_component/pin.hpp:9](), [src/m5_unit_component/pin.cpp:1-107]()
 
 ---
 

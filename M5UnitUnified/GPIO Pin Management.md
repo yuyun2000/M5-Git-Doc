@@ -7,6 +7,13 @@ M5UnitUnified GPIO Pin Management
 
 The following files were used as context for generating this wiki page:
 
+- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
+- [src/m5_unit_component/adapter_gpio.cpp](src/m5_unit_component/adapter_gpio.cpp)
+- [src/m5_unit_component/adapter_gpio.hpp](src/m5_unit_component/adapter_gpio.hpp)
+- [src/m5_unit_component/adapter_gpio_v1.cpp](src/m5_unit_component/adapter_gpio_v1.cpp)
+- [src/m5_unit_component/adapter_gpio_v2.cpp](src/m5_unit_component/adapter_gpio_v2.cpp)
+- [src/m5_unit_component/adapter_gpio_v2.hpp](src/m5_unit_component/adapter_gpio_v2.hpp)
+- [src/m5_unit_component/identify_functions.hpp](src/m5_unit_component/identify_functions.hpp)
 - [src/m5_unit_component/pin.cpp](src/m5_unit_component/pin.cpp)
 - [src/m5_unit_component/pin.hpp](src/m5_unit_component/pin.hpp)
 
@@ -14,402 +21,371 @@ The following files were used as context for generating this wiki page:
 
 
 
-## Purpose and Scope
-
-This page documents the **GPIO pin backup and restoration mechanism** provided by the `pin_backup_t` class. This utility enables temporary reconfiguration of ESP32 GPIO pins while preserving their original hardware register state for subsequent restoration. The class is essential for scenarios where communication adapters or peripheral operations must temporarily modify pin functions without disrupting the pin's primary configuration.
-
-For information about GPIO communication protocols using the RMT peripheral, see [GPIO and RMT](#4.2). For ESP-IDF version compatibility patterns, see [ESP-IDF Version Handling](#10.2).
-
----
+This document describes the GPIO pin state management system in M5UnitUnified, specifically the `pin_backup_t` class and its role in saving and restoring GPIO pin configurations. This system enables adapters to temporarily reconfigure pins for unit communication while preserving the original pin state for later restoration. For information about GPIO communication protocols and RMT functionality, see [GPIO and RMT](#4.2).
 
 ## Overview
 
-The `pin_backup_t` class provides a RAII-style mechanism for GPIO pin state preservation on ESP32 platforms. Located in [src/m5_unit_component/pin.hpp]() and [src/m5_unit_component/pin.cpp](), this utility originated from the M5GFX library and is intended for eventual migration to M5HAL.
+The GPIO pin management system provides low-level pin configuration backup and restore capabilities. The library currently accesses GPIO registers directly via ESP-IDF APIs but is designed for future migration to M5HAL for unified hardware abstraction.
 
-**Namespace**: `m5::unit::gpio`
+**Key Capabilities:**
+- Save complete GPIO pin configuration state
+- Restore pin configuration to previous state
+- Support for multiple ESP32 variants (excluding ESP32-P4)
+- Direct register-level access for precise state preservation
 
-**Key Characteristics**:
-- **Automatic Backup**: Constructor triggers immediate register capture when valid pin number provided
-- **Register-Level Access**: Directly reads/writes ESP-IDF GPIO hardware registers
-- **Comprehensive State**: Captures pin multiplexing, function selection, enable state, and direction
-- **Platform Conditional**: Excludes ESP32-P4 due to architectural differences
+Sources: [src/m5_unit_component/pin.hpp:1-47](), [src/m5_unit_component/pin.cpp:1-107]()
 
-```mermaid
-graph LR
-    APP["Application Code"]
-    BACKUP["pin_backup_t Instance"]
-    REGISTERS["ESP32 GPIO Registers"]
-    
-    APP -->|"1. Create with pin number"| BACKUP
-    BACKUP -->|"2. backup() reads"| REGISTERS
-    APP -->|"3. Modify pin configuration"| REGISTERS
-    APP -->|"4. Trigger restore()"| BACKUP
-    BACKUP -->|"5. Writes saved values"| REGISTERS
-    
-    subgraph "Backed Up State"
-        MUX["IO_MUX_GPIO_REG<br/>Pin Multiplexing"]
-        PIN["GPIO_PIN_REG<br/>Pin Configuration"]
-        OUT["GPIO_FUNC_OUT_REG<br/>Output Function"]
-        IN["GPIO_FUNC_IN_REG<br/>Input Function"]
-        EN["GPIO_ENABLE_REG<br/>Enable State"]
-    end
-    
-    BACKUP -.stores.-> MUX
-    BACKUP -.stores.-> PIN
-    BACKUP -.stores.-> OUT
-    BACKUP -.stores.-> IN
-    BACKUP -.stores.-> EN
-```
+## The pin_backup_t Class
 
-**Diagram: pin_backup_t Lifecycle and Register Capture**
+The `pin_backup_t` class encapsulates all state necessary to save and restore a GPIO pin's configuration. It captures both the peripheral routing and the pin's electrical characteristics.
 
-Sources: [src/m5_unit_component/pin.hpp:20-42](), [src/m5_unit_component/pin.cpp:22-27]()
-
----
-
-## Use Cases
-
-### Temporary Protocol Switching
-
-Adapters may need to temporarily reconfigure pins for alternative protocols:
-
-| Scenario | Initial State | Temporary Use | Restored State |
-|----------|---------------|---------------|----------------|
-| I2C to GPIO | Pin configured for I2C SDA | Read digital input for detection | Return to I2C SDA |
-| UART pin testing | Pin assigned to UART TX | Measure signal level via ADC | Restore UART TX function |
-| RMT reconfiguration | Pin driving WS2812 LEDs | Use as general GPIO output | Return to RMT control |
-
-### Hub Channel Selection
-
-Parent components (e.g., PaHub2) may multiplex GPIO pins for channel switching before restoring bus configuration. This allows hub selection logic to operate without permanently affecting shared pin states.
-
-### Peripheral Conflict Resolution
-
-When multiple peripherals share pins through multiplexing, `pin_backup_t` prevents configuration conflicts by ensuring each operation restores the previous state.
-
-Sources: [src/m5_unit_component/pin.hpp:7-9]()
-
----
-
-## Implementation Details
-
-### Register Backup Process
-
-The `backup()` method captures five critical register values from ESP32 GPIO hardware:
+### Class Structure
 
 ```mermaid
-graph TB
-    START["backup() Called"]
-    CHECK{"pin_num < GPIO_NUM_MAX?"}
-    
-    START --> CHECK
-    CHECK -->|No| END["Skip backup"]
-    CHECK -->|Yes| MUX_READ["Read IO_MUX_GPIO_REG<br/>Multiplexer setting"]
-    
-    MUX_READ --> PIN_READ["Read GPIO_PIN_REG<br/>Pin control register"]
-    PIN_READ --> OUT_READ["Read GPIO_FUNC_OUT_SEL_CFG_REG<br/>Output function"]
-    OUT_READ --> ENABLE_READ["Read GPIO_ENABLE_REG<br/>Enable bit for pin"]
-    
-    ENABLE_READ --> FUNC_CHECK{"Output func < max?"}
-    FUNC_CHECK -->|Yes| IN_READ["Read GPIO_FUNC_IN_SEL_CFG_REG<br/>Input function mapping"]
-    FUNC_CHECK -->|No| SKIP_IN["Set _in_func_num = -1"]
-    
-    IN_READ --> VALIDATE{"Input func matches output?"}
-    VALIDATE -->|Yes| STORE_IN["Store _in_func_num"]
-    VALIDATE -->|No| SKIP_IN
-    
-    STORE_IN --> END
-    SKIP_IN --> END
-    
-    style MUX_READ fill:#f9f9f9
-    style PIN_READ fill:#f9f9f9
-    style OUT_READ fill:#f9f9f9
-    style ENABLE_READ fill:#f9f9f9
-    style IN_READ fill:#f9f9f9
+classDiagram
+    class pin_backup_t {
+        -uint32_t _io_mux_gpio_reg
+        -uint32_t _gpio_pin_reg
+        -uint32_t _gpio_func_out_reg
+        -uint32_t _gpio_func_in_reg
+        -int16_t _in_func_num
+        -int8_t _pin_num
+        -bool _gpio_enable
+        +pin_backup_t(int pin_num)
+        +setPin(int pin_num)
+        +getPin() int8_t
+        +backup() void
+        +restore() void
+    }
 ```
 
-**Diagram: backup() Register Capture Flow**
+**Captured State:**
+| Member | Purpose | Register Source |
+|--------|---------|-----------------|
+| `_io_mux_gpio_reg` | IO MUX configuration | `GPIO_PIN_MUX_REG[pin_num]` |
+| `_gpio_pin_reg` | Pin control register | `GPIO_PIN0_REG + (pin_num * 4)` |
+| `_gpio_func_out_reg` | Output function routing | `GPIO_FUNC0_OUT_SEL_CFG_REG + (pin_num * 4)` |
+| `_gpio_func_in_reg` | Input function routing | `GPIO_FUNC0_IN_SEL_CFG_REG + (func_num * 4)` |
+| `_in_func_num` | Input function number | Extracted from `_gpio_func_out_reg` |
+| `_gpio_enable` | Output enable bit | `GPIO_ENABLE_REG` or `GPIO_ENABLE1_REG` |
 
-**Register Mapping**:
+Sources: [src/m5_unit_component/pin.hpp:19-43](), [src/m5_unit_component/pin.cpp:22-27]()
 
-| Private Member | ESP-IDF Register | Purpose | Address Calculation |
-|----------------|------------------|---------|---------------------|
-| `_io_mux_gpio_reg` | `GPIO_PIN_MUX_REG[pin_num]` | IO multiplexer configuration | Direct array index |
-| `_gpio_pin_reg` | `GPIO_PIN0_REG + (pin_num * 4)` | Pin-specific control bits | Offset by 4 bytes per pin |
-| `_gpio_func_out_reg` | `GPIO_FUNC0_OUT_SEL_CFG_REG + (pin_num * 4)` | Output function selection | Offset by 4 bytes per pin |
-| `_gpio_func_in_reg` | `GPIO_FUNC0_IN_SEL_CFG_REG + (func_num * 4)` | Input function routing | Based on output function number |
-| `_gpio_enable` | `GPIO_ENABLE_REG` or `GPIO_ENABLE1_REG` | Output enable bit | Single bit in 32-bit register |
-| `_in_func_num` | Extracted from `_gpio_func_out_reg` | Function index for input mapping | Computed value, not direct register |
+## Backup Process
+
+The backup process captures the complete GPIO configuration by reading ESP-IDF hardware registers. The operation is performed in the constructor if a valid pin number is provided, or can be triggered manually via `backup()`.
+
+### Backup Workflow
+
+```mermaid
+flowchart TD
+    Start["pin_backup_t(pin_num)"] --> ValidCheck{"pin_num >= 0 &&<br/>pin_num < GPIO_NUM_MAX?"}
+    ValidCheck -->|No| Skip["Skip backup<br/>(invalid pin)"]
+    ValidCheck -->|Yes| SaveMux["Save IO_MUX_GPIO_REG<br/>Pin multiplexing config"]
+    SaveMux --> SavePin["Save GPIO_PIN_REG<br/>Pin control bits"]
+    SavePin --> SaveFuncOut["Save GPIO_FUNC_OUT_SEL_CFG<br/>Output function routing"]
+    SaveFuncOut --> ExtractFunc["Extract func_num from<br/>GPIO_FUNC_OUT_SEL"]
+    ExtractFunc --> ValidFunc{"func_num valid?"}
+    ValidFunc -->|Yes| SaveFuncIn["Save GPIO_FUNC_IN_SEL_CFG<br/>Input function routing"]
+    SaveFuncIn --> VerifyFunc{"func_num matches<br/>stored value?"}
+    VerifyFunc -->|Yes| StoreFuncNum["Store _in_func_num"]
+    VerifyFunc -->|No| InvalidFunc["_in_func_num = -1"]
+    ValidFunc -->|No| InvalidFunc
+    StoreFuncNum --> SaveEnable["Save GPIO_ENABLE bit<br/>from GPIO_ENABLE_REG"]
+    InvalidFunc --> SaveEnable
+    SaveEnable --> Done["Backup complete"]
+    Skip --> Done
+```
+
+### Register Access Implementation
+
+The backup process directly accesses hardware registers using reinterpret_cast for memory-mapped I/O:
+
+```
+IO_MUX_GPIO_REG[pin]:     _io_mux_gpio_reg = *reinterpret_cast<uint32_t*>(GPIO_PIN_MUX_REG[pin_num])
+GPIO_PIN_REG:             _gpio_pin_reg = *(GPIO_PIN0_REG + (pin_num * 4))
+GPIO_FUNC_OUT_SEL_CFG:    _gpio_func_out_reg = *(GPIO_FUNC0_OUT_SEL_CFG_REG + (pin_num * 4))
+GPIO_FUNC_IN_SEL_CFG:     _gpio_func_in_reg = *(GPIO_FUNC0_IN_SEL_CFG_REG + (func_num * 4))
+GPIO_ENABLE:              Read from GPIO_ENABLE_REG or GPIO_ENABLE1_REG (for pins >= 32)
+```
 
 Sources: [src/m5_unit_component/pin.cpp:29-59]()
 
-### Register Restoration Process
+## Restore Process
 
-The `restore()` method reverses the backup operation, writing stored values back to hardware registers in a specific order:
+The restore process reverses the backup by writing saved values back to the hardware registers. This operation precisely reconstructs the pin's previous configuration, including peripheral routing and electrical characteristics.
 
-**Restoration Sequence**:
-1. **Input Function** (if valid): `GPIO.func_in_sel_cfg[_in_func_num].val = _gpio_func_in_reg` [pin.cpp:66-69]()
-2. **IO Multiplexer**: `GPIO_PIN_MUX_REG[_pin_num] = _io_mux_gpio_reg` [pin.cpp:79]()
-3. **Pin Control**: `GPIO_PIN0_REG + (pin_num * 4) = _gpio_pin_reg` [pin.cpp:80]()
-4. **Output Function**: `GPIO_FUNC0_OUT_SEL_CFG_REG + (pin_num * 4) = _gpio_func_out_reg` [pin.cpp:81]()
-5. **Enable State**: Modify `GPIO_ENABLE_REG` bit mask [pin.cpp:89-97]()
+### Restore Workflow
 
-**Critical Implementation Note**: The enable state uses bit masking rather than direct assignment to avoid affecting other pins sharing the same 32-bit enable register.
-
-```cpp
-// From pin.cpp:89-97
-uint32_t pin_mask = 1 << (pin_num & 31);
-uint32_t val      = *gpio_enable_reg;
-if (_gpio_enable) {
-    val |= pin_mask;   // Set bit for enable
-} else {
-    val &= ~pin_mask;  // Clear bit for disable
-}
-*gpio_enable_reg = val;
+```mermaid
+flowchart TD
+    Start["restore()"] --> ValidCheck{"pin_num >= 0 &&<br/>pin_num < GPIO_NUM_MAX?"}
+    ValidCheck -->|No| Skip["Skip restore<br/>(invalid pin)"]
+    ValidCheck -->|Yes| CheckFuncNum{"_in_func_num valid<br/>(&lt; 256)?"}
+    CheckFuncNum -->|Yes| RestoreFuncIn["Restore GPIO.func_in_sel_cfg<br/>Input function routing"]
+    RestoreFuncIn --> RestoreMux
+    CheckFuncNum -->|No| RestoreMux["Restore IO_MUX_GPIO_REG<br/>Pin multiplexing"]
+    RestoreMux --> RestorePin["Restore GPIO_PIN_REG<br/>Pin control"]
+    RestorePin --> RestoreFuncOut["Restore GPIO_FUNC_OUT_SEL_CFG<br/>Output function"]
+    RestoreFuncOut --> GetEnableReg["Select GPIO_ENABLE_REG<br/>or GPIO_ENABLE1_REG"]
+    GetEnableReg --> ReadCurrent["Read current enable value"]
+    ReadCurrent --> UpdateBit{"_gpio_enable?"}
+    UpdateBit -->|Yes| SetBit["Set pin bit<br/>val |= pin_mask"]
+    UpdateBit -->|No| ClearBit["Clear pin bit<br/>val &= ~pin_mask"]
+    SetBit --> WriteBack["Write to GPIO_ENABLE_REG"]
+    ClearBit --> WriteBack
+    WriteBack --> Done["Restore complete"]
+    Skip --> Done
 ```
 
 Sources: [src/m5_unit_component/pin.cpp:61-102]()
 
-### ESP32 GPIO Register Architecture
+## GPIO Configuration Modes
 
-The ESP32 GPIO peripheral uses a multi-level register hierarchy for pin configuration:
+The GPIO adapter system uses predefined mode configurations stored in `gpio_cfg_table`. Each mode specifies the complete `gpio_config_t` structure for different pin operation types.
+
+### Available GPIO Modes
+
+```mermaid
+graph LR
+    subgraph "Digital Modes"
+        Input["Input<br/>GPIO_MODE_INPUT"]
+        Output["Output<br/>GPIO_MODE_OUTPUT"]
+        InputPullup["InputPullup<br/>GPIO_MODE_INPUT<br/>+PULLUP"]
+        InputPulldown["InputPulldown<br/>GPIO_MODE_INPUT<br/>+PULLDOWN"]
+    end
+    
+    subgraph "Special Modes"
+        OpenDrain["OpenDrain<br/>GPIO_MODE_OUTPUT_OD<br/>+PULLUP"]
+        OutputOpenDrain["OutputOpenDrain<br/>GPIO_MODE_OUTPUT_OD"]
+        Analog["Analog<br/>GPIO_MODE_DISABLE"]
+    end
+    
+    subgraph "RMT Modes"
+        RmtRX["RmtRX<br/>(via RMT driver)"]
+        RmtTX["RmtTX<br/>(via RMT driver)"]
+        RmtRXTX["RmtRXTX<br/>(bidirectional)"]
+    end
+```
+
+### Mode Configuration Table
+
+| Mode Index | GPIO Mode | Pull Up | Pull Down | Intr Type | Usage |
+|------------|-----------|---------|-----------|-----------|-------|
+| 0 | `GPIO_MODE_INPUT` | Disabled | Disabled | Disabled | Basic input |
+| 1 | `GPIO_MODE_OUTPUT` | Disabled | Disabled | Disabled | Basic output |
+| 2 | `GPIO_MODE_INPUT` | Enabled | Disabled | Disabled | Pullup mode |
+| 3 | `GPIO_MODE_INPUT` | Enabled | Disabled | Disabled | Input with pullup |
+| 4 | `GPIO_MODE_INPUT` | Disabled | Enabled | Disabled | Pulldown mode |
+| 5 | `GPIO_MODE_INPUT` | Disabled | Enabled | Disabled | Input with pulldown |
+| 6 | `GPIO_MODE_OUTPUT_OD` | Enabled | Disabled | Disabled | Open drain with pullup |
+| 7 | `GPIO_MODE_OUTPUT_OD` | Disabled | Disabled | Disabled | Open drain output |
+| 8 | `GPIO_MODE_DISABLE` | Disabled | Disabled | Disabled | Analog/disabled |
+
+Sources: [src/m5_unit_component/adapter_gpio.cpp:45-145]()
+
+## GPIO to ADC Channel Mapping
+
+The library maintains platform-specific lookup tables (`gpio_to_adc_table`) that map GPIO pin numbers to ADC channels. This enables analog input functionality via `read_analog()`.
+
+### ADC Mapping by Platform
 
 ```mermaid
 graph TB
-    subgraph "GPIO Peripheral"
-        ENABLE["GPIO_ENABLE_REG<br/>32-bit enable mask<br/>(GPIO 0-31)"]
-        ENABLE1["GPIO_ENABLE1_REG<br/>32-bit enable mask<br/>(GPIO 32-63)<br/>[Only on some chips]"]
-    end
+    GPIO["GPIO Pin Number"] --> Lookup["gpio_to_adc_table"]
+    Lookup --> Check{"Pin in range?"}
+    Check -->|No| Invalid["-1<br/>(Invalid)"]
+    Check -->|Yes| Extract["Extract ADC channel<br/>(0-9: ADC1, 10+: ADC2)"]
     
-    subgraph "Per-Pin Registers (0-47)"
-        MUX["GPIO_PIN_MUX_REG[n]<br/>IO multiplexer<br/>Function routing"]
-        PIN["GPIO_PIN0_REG + n*4<br/>Pin control<br/>Pull-up/down, drive strength"]
-        FUNC_OUT["GPIO_FUNC_OUT_SEL_CFG_REG + n*4<br/>Output function select<br/>Peripheral routing"]
-    end
-    
-    subgraph "Function-Based Registers"
-        FUNC_IN["GPIO_FUNC_IN_SEL_CFG_REG + func*4<br/>Input signal routing<br/>Maps peripheral inputs to pins"]
-    end
-    
-    PIN_NUM["GPIO Pin Number<br/>(0 to GPIO_NUM_MAX)"]
-    
-    PIN_NUM -->|"Index"| MUX
-    PIN_NUM -->|"Offset calculation"| PIN
-    PIN_NUM -->|"Offset calculation"| FUNC_OUT
-    PIN_NUM -->|"Bit position (pin & 31)"| ENABLE
-    PIN_NUM -->|"Bit position (pin & 31)<br/>If pin >= 32"| ENABLE1
-    
-    FUNC_OUT -->|"Extract func_num"| FUNC_IN
-    
-    style ENABLE fill:#f9f9f9
-    style ENABLE1 fill:#f9f9f9
-    style MUX fill:#f0f0f0
-    style PIN fill:#f0f0f0
-    style FUNC_OUT fill:#f0f0f0
-    style FUNC_IN fill:#e8e8e8
+    Extract --> ESP32["ESP32<br/>GPIO 32-39: ADC1<br/>GPIO 0,2,4,12-15,25-27: ADC2"]
+    Extract --> ESP32S3["ESP32-S3/S2<br/>GPIO 1-10: ADC1<br/>GPIO 11-20: ADC2"]
+    Extract --> ESP32C3["ESP32-C3/C2<br/>GPIO 0-4: ADC1<br/>GPIO 5: ADC2"]
+    Extract --> ESP32C6["ESP32-C6/H2<br/>GPIO 0-6: ADC1"]
+    Extract --> ESP32P4["ESP32-P4<br/>GPIO 16-23: ADC1<br/>GPIO 49-54: ADC2"]
 ```
 
-**Diagram: ESP32 GPIO Register Organization**
+**Channel Encoding:**
+- Values 0-9: ADC1 channels 0-9
+- Values 10+: ADC2 channels (value - 10)
+- Value -1: Pin does not support ADC
 
-Sources: [src/m5_unit_component/pin.cpp:34-43](), [src/m5_unit_component/pin.cpp:83-87]()
-
----
-
-## API Reference
-
-### Class Definition
-
+The `gpio_to_adc_channel()` helper function normalizes these values to channel numbers:
 ```cpp
-namespace m5::unit::gpio {
-    class pin_backup_t {
-    public:
-        explicit pin_backup_t(int pin_num = -1);
-        void setPin(int pin_num);
-        int8_t getPin(void) const;
-        void backup(void);
-        void restore(void);
-    };
+// Returns channel number 0-9 for both ADC1 and ADC2
+int8_t gpio_to_adc_channel(const int8_t pin)
+{
+    auto v = gpio_to_adc_table[pin];
+    return (v < 10) ? v : v - 10;  // Normalize ADC2 values
 }
 ```
 
-### Constructor
+Sources: [src/m5_unit_component/adapter_gpio.cpp:147-315]()
 
-**Signature**: `explicit pin_backup_t(int pin_num = -1)`
+## Platform-Specific Considerations
 
-**Behavior**:
-- Stores `pin_num` as `_pin_num` (cast to `gpio_num_t`)
-- Automatically calls `backup()` if `pin_num >= 0`
-- Default parameter `-1` creates uninitialized instance requiring `setPin()` call
+### ESP32-P4 Limitations
 
-**Example**:
-```cpp
-// Immediate backup on construction
-pin_backup_t backup(GPIO_NUM_21);
+The ESP32-P4 platform is currently **not supported** for pin backup/restore operations. All backup and restore logic is disabled via conditional compilation:
 
-// Deferred initialization
-pin_backup_t backup_later;
-backup_later.setPin(GPIO_NUM_22);
-backup_later.backup();
-```
-
-Sources: [src/m5_unit_component/pin.cpp:22-27]()
-
-### Member Functions
-
-| Method | Parameters | Return Type | Description |
-|--------|------------|-------------|-------------|
-| `setPin()` | `int pin_num` | `void` | Updates `_pin_num` without triggering backup |
-| `getPin()` | None | `int8_t` | Returns currently stored pin number |
-| `backup()` | None | `void` | Captures current GPIO register state for `_pin_num` |
-| `restore()` | None | `void` | Writes saved register values back to hardware |
-
-**Thread Safety**: This class is **not thread-safe**. Register access is not protected by mutexes. If multiple tasks modify the same pin, external synchronization is required.
-
-Sources: [src/m5_unit_component/pin.hpp:23-32]()
-
-### Private Member Variables
-
-```cpp
-private:
-    uint32_t _io_mux_gpio_reg{};      // IO multiplexer register value
-    uint32_t _gpio_pin_reg{};         // Pin control register value
-    uint32_t _gpio_func_out_reg{};    // Output function selection
-    uint32_t _gpio_func_in_reg{};     // Input function selection
-    int16_t _in_func_num{-1};         // Function index (-1 if invalid)
-    int8_t _pin_num{-1};              // GPIO_NUM_NC (-1) indicates unset
-    bool _gpio_enable{};              // Output enable state
-```
-
-Sources: [src/m5_unit_component/pin.hpp:34-42]()
-
----
-
-## Platform Compatibility
-
-### Supported Platforms
-
-The `pin_backup_t` class supports most ESP32 variants through conditional compilation:
-
-| Platform | Support Status | Notes |
-|----------|----------------|-------|
-| ESP32 (original) | ✅ Full support | Uses `GPIO_ENABLE_REG` only |
-| ESP32-S2 | ✅ Full support | Uses `GPIO_ENABLE_REG` only |
-| ESP32-C3 | ✅ Full support | Uses `GPIO_ENABLE_REG` only |
-| ESP32-S3 | ✅ Full support | Requires `GPIO_ENABLE_REG` and `GPIO_ENABLE1_REG` |
-| ESP32-C6 | ✅ Full support | Single enable register |
-| ESP32-H2 | ✅ Full support | Single enable register |
-| **ESP32-P4** | ❌ Not supported | Excluded via `#if !defined(CONFIG_IDF_TARGET_ESP32P4)` |
-
-### Platform-Specific Code
-
-**GPIO Enable Register Selection**:
-
-The code handles chips with extended GPIO ranges (>32 pins) by checking for `GPIO_ENABLE1_REG` definition:
-
-```cpp
-// From pin.cpp:38-43 (backup)
-#if defined(GPIO_ENABLE1_REG)
-    _gpio_enable = (bool)((*reinterpret_cast<uint32_t*>(
-        ((pin_num & 32) ? GPIO_ENABLE1_REG : GPIO_ENABLE_REG)) &
-        (1U << (pin_num & 31))) != 0);
-#else
-    _gpio_enable = (bool)((*reinterpret_cast<uint32_t*>(GPIO_ENABLE_REG) & 
-        (1U << (pin_num & 31))) != 0);
-#endif
-```
-
-The bit mask `(pin_num & 32)` selects the appropriate register:
-- Pins 0-31: Use `GPIO_ENABLE_REG`
-- Pins 32-63: Use `GPIO_ENABLE1_REG` (if defined)
-
-**ESP32-P4 Exclusion**:
-
-Both `backup()` and `restore()` contain preprocessor guards:
 ```cpp
 #if !defined(CONFIG_IDF_TARGET_ESP32P4)
-    // ... implementation ...
+    // Backup/restore implementation
 #else
-#pragma message "ESP32P4 was not support"
+    #pragma message "ESP32P4 was not support"
 #endif
 ```
+
+This limitation exists because ESP32-P4 has a different GPIO register architecture that requires specialized handling not yet implemented in the library.
 
 Sources: [src/m5_unit_component/pin.cpp:31-58](), [src/m5_unit_component/pin.cpp:63-101]()
 
----
+### ESP-IDF Version Detection
 
-## Usage Example
+The library uses preprocessor detection to select appropriate GPIO and peripheral APIs based on the ESP-IDF version:
 
-### Basic Backup and Restore Pattern
-
-```cpp
-#include <m5_unit_component/pin.hpp>
-
-void temporaryPinReconfiguration(int pin) {
-    // Create backup (automatically captures current state)
-    m5::unit::gpio::pin_backup_t backup(pin);
+```mermaid
+flowchart LR
+    Check["ESP_IDF_VERSION"] --> V4_Check{"< 5.0.0?"}
+    V4_Check -->|Yes| V4["RMT v1 API<br/>ADC v1 API<br/>driver/adc.h"]
+    V4_Check -->|No| V5["RMT v2 API<br/>ADC Oneshot API<br/>esp_adc/adc_oneshot.h"]
     
-    // Modify pin for temporary operation
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, HIGH);
-    delay(100);
-    
-    // Restore original configuration
-    backup.restore();
-}
+    V4 --> Define4["M5_UNIT_UNIFIED_USING_RMT_V2<br/>(undefined)"]
+    V5 --> Define5["M5_UNIT_UNIFIED_USING_RMT_V2<br/>M5_UNIT_UNIFIED_USING_ADC_ONESHOT<br/>(defined)"]
 ```
 
-### Deferred Initialization Pattern
+Sources: [src/m5_unit_component/identify_functions.hpp:13-27](), [src/m5_unit_component/adapter_gpio.cpp:14-20]()
 
-```cpp
-m5::unit::gpio::pin_backup_t backup;  // Default: pin = -1
+## Integration with Adapter System
 
-void setupWithRuntimePin(int detected_pin) {
-    backup.setPin(detected_pin);
-    backup.backup();  // Manual backup call required
+The pin management system is designed as infrastructure for adapter implementations but is currently not actively used in the codebase. It provides a foundation for future features requiring temporary pin reconfiguration.
+
+### Relationship to GPIO Adapters
+
+```mermaid
+graph TB
+    subgraph "Future Usage Pattern"
+        Component["Component"] --> Adapter["AdapterGPIO"]
+        Adapter --> Backup["pin_backup_t::backup()<br/>(before reconfiguration)"]
+        Backup --> Configure["Configure pin for<br/>unit communication"]
+        Configure --> Communicate["RMT/Digital/Analog<br/>operations"]
+        Communicate --> Restore["pin_backup_t::restore()<br/>(after communication)"]
+    end
     
-    // ... perform operations ...
+    subgraph "Current GPIO Adapter Operations"
+        AdapterGPIO["AdapterGPIO"] --> PinMode["pin_mode()<br/>Direct gpio_config()"]
+        AdapterGPIO --> Digital["write_digital()<br/>read_digital()"]
+        AdapterGPIO --> Analog["write_analog()<br/>read_analog()"]
+        AdapterGPIO --> RMT["writeWithTransaction()<br/>readWithTransaction()"]
+    end
     
-    backup.restore();
-}
+    Backup -.not yet used.-> PinMode
 ```
 
-### Integration with Adapter Classes
+**Current Status:**
+- `pin_backup_t` is implemented but not instantiated in adapter code
+- GPIO operations use `gpio_config()` directly without backup
+- Future enhancement could add automatic backup/restore for pin mode changes
 
-While not directly used in the current adapter implementations, `pin_backup_t` provides infrastructure for future adapter enhancements:
+Sources: [src/m5_unit_component/pin.hpp:1-47](), [src/m5_unit_component/adapter_gpio.cpp:349-358]()
 
-```cpp
-// Hypothetical adapter usage
-class AdapterGPIOWithRestore : public AdapterGPIO {
-private:
-    m5::unit::gpio::pin_backup_t _pin_state;
-    
-public:
-    bool begin() override {
-        _pin_state.setPin(_cfg.pin_sda);
-        _pin_state.backup();
-        return configureGPIO();
+## GPIO Operations Implementation
+
+The `GPIOImpl` base class provides the fundamental GPIO operations used by both RMT v1 and v2 adapters.
+
+### Core GPIO Methods
+
+```mermaid
+classDiagram
+    class GPIOImpl {
+        +pin_mode(gpio_num_t, Mode) error_t
+        +write_digital(gpio_num_t, bool) error_t
+        +read_digital(gpio_num_t, bool&) error_t
+        +write_analog(gpio_num_t, uint16_t) error_t
+        +read_analog(uint16_t&, gpio_num_t) error_t
+        +pulse_in(uint32_t&, gpio_num_t, int, uint32_t) error_t
     }
     
-    void end() override {
-        _pin_state.restore();
+    class AdapterGPIOBase {
+        +pinModeRX(Mode) error_t
+        +writeDigitalRX(bool) error_t
+        +readDigitalRX(bool&) error_t
+        +writeAnalogRX(uint16_t) error_t
+        +readAnalogRX(uint16_t&) error_t
+        +pulseInRX(uint32_t&, int, uint32_t) error_t
+        +pinModeTX(Mode) error_t
+        +writeDigitalTX(bool) error_t
+        +readDigitalTX(bool&) error_t
+        +writeAnalogTX(uint16_t) error_t
+        +readAnalogTX(uint16_t&) error_t
+        +pulseInTX(uint32_t&, int, uint32_t) error_t
     }
-};
+    
+    GPIOImpl <-- AdapterGPIOBase : uses
 ```
 
-Sources: [src/m5_unit_component/pin.hpp:1-47]()
+### Pin Mode Configuration
 
----
+The `pin_mode()` implementation applies a configuration from `gpio_cfg_table` and calls `gpio_config()`:
 
-## Future Development
+```
+1. Validate mode < gpio::Mode::RmtRX (modes 0-8 are direct GPIO modes)
+2. Copy configuration from gpio_cfg_table[mode]
+3. Set pin_bit_mask = 1ULL << pin
+4. Call gpio_config(&cfg)
+5. Return OK or INVALID_ARGUMENT
+```
 
-According to inline comments, this utility is planned for migration to the M5HAL library in a future release:
+**RMT Modes** (`gpio::Mode::RmtRX`, `RmtTX`, `RmtRXTX`) are handled separately by RMT-specific adapter implementations in `GPIOImplV1` or `GPIOImplV2`.
 
-> @todo Will be transferred to M5HAL in the future
+Sources: [src/m5_unit_component/adapter_gpio.cpp:349-358](), [src/m5_unit_component/adapter_gpio.hpp:43-158]()
 
-This migration will centralize GPIO management utilities across the M5Stack ecosystem, potentially adding features such as:
-- Thread-safe register access with mutex protection
-- Support for additional ESP32 variants (including P4)
-- Extended register backup (ADC, DAC, LEDC configurations)
-- Integration with M5HAL's unified pin mapping system
+### Pulse Measurement
 
-Sources: [src/m5_unit_component/pin.hpp:9](), [src/m5_unit_component/pin.cpp:9]()
+The `pulse_in()` method measures pulse duration using ESP32 microsecond timer (`esp_timer_get_time()`):
+
+```
+Algorithm:
+1. Wait for previous pulse to end (while pin == state)
+2. Wait for pulse to start (while pin != state)
+3. Record pulse_start timestamp
+4. Wait for pulse to end (while pin == state)
+5. Calculate duration = pulse_end - pulse_start
+6. Return TIMEOUT_ERROR if any phase exceeds timeout_us
+```
+
+This polling-based implementation provides microsecond resolution but is blocking and CPU-intensive for long pulses.
+
+Sources: [src/m5_unit_component/adapter_gpio.cpp:463-499]()
+
+## Future M5HAL Migration
+
+The current implementation directly accesses ESP-IDF APIs and hardware registers. Comments throughout the code indicate planned migration to M5HAL for unified hardware abstraction:
+
+```cpp
+/*!
+  @file adapter_gpio.cpp
+  @brief Adapters to treat M5HAL and RMT in the same way
+  @note  Currently handles GPIO directly, but will handle via M5HAL in the future
+*/
+```
+
+```cpp
+/*!
+  @file pin.hpp
+  @brief PIN settings save/restore
+  @todo Will be transferred to M5HAL in the future
+*/
+```
+
+### Migration Benefits
+
+**Expected improvements:**
+- **Unified API:** Single interface across all M5Stack devices
+- **Abstraction:** Hide platform-specific register differences
+- **Maintainability:** Centralized hardware access logic
+- **Extensibility:** Easier support for new ESP32 variants (e.g., ESP32-P4)
+- **Testing:** Mockable hardware layer for unit tests
+
+The `pin_backup_t` class structure is designed to facilitate this migration by encapsulating all state manipulation in a single class that can be reimplemented using M5HAL primitives.
+
+Sources: [src/m5_unit_component/adapter_gpio.cpp:1-11](), [src/m5_unit_component/pin.hpp:1-10]()

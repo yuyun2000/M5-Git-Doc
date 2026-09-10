@@ -13,7 +13,6 @@ The following files were used as context for generating this wiki page:
 - [src/m5_unit_component/adapter_gpio_v2.cpp](src/m5_unit_component/adapter_gpio_v2.cpp)
 - [src/m5_unit_component/adapter_gpio_v2.hpp](src/m5_unit_component/adapter_gpio_v2.hpp)
 - [src/m5_unit_component/identify_functions.hpp](src/m5_unit_component/identify_functions.hpp)
-- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
@@ -21,60 +20,137 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page covers the `AdapterGPIO` implementation, which provides unified access to GPIO operations and the RMT (Remote Control) peripheral across different ESP-IDF versions. The adapter supports digital I/O, analog read/write, pulse timing, and precise signal transmission/reception using ESP32's RMT hardware.
+This page documents the GPIO and RMT (Remote Control Transceiver) communication adapter in M5UnitUnified. The `AdapterGPIO` class provides a unified interface for GPIO operations and RMT-based pulse communication, supporting both ESP-IDF RMT v1 (ESP-IDF 4.x) and RMT v2 (ESP-IDF 5.x+) APIs through conditional compilation.
 
-For I2C communication, see [I2C Communication](#4.1). For UART communication, see [UART Communication](#4.3). For the general adapter pattern architecture, see [Adapter Pattern](#3.3).
+**Scope of this document:**
+- `AdapterGPIOBase` and `AdapterGPIO` class architecture
+- Digital and analog I/O operations
+- Pulse measurement (`pulseIn` functionality)
+- RMT v1 and v2 implementation differences
+- Configuration structures and channel management
 
-## Architecture Overview
+For the general adapter pattern and Pimpl design, see [Adapter Pattern](#3.3). For ESP-IDF version detection mechanisms, see [ESP-IDF Version Handling](#10.2).
 
-The GPIO adapter uses a version-specific implementation pattern, automatically selecting between RMT v1 (ESP-IDF 4.x) and RMT v2 (ESP-IDF 5.x+) based on compile-time detection.
+**Sources:** [src/m5_unit_component/adapter_gpio.hpp:1-164](), [src/m5_unit_component/adapter_gpio.cpp:1-507]()
 
-### Class Hierarchy
+---
+
+## Class Architecture
+
+The GPIO adapter follows the Pimpl pattern with version-specific implementations selected at compile time.
+
+### Class Hierarchy Diagram
 
 ```mermaid
-graph TB
-    subgraph "Adapter Layer"
-        AdapterBase["Adapter<br/>(adapter_base.hpp)"]
-        AdapterGPIOBase["AdapterGPIOBase<br/>(adapter_gpio.hpp)"]
-    end
+classDiagram
+    class Adapter {
+        <<abstract>>
+        +Type type()
+        +Impl* impl()
+    }
     
-    subgraph "Implementation Interface"
-        GPIOImpl["GPIOImpl<br/>Abstract Interface<br/>pin_mode, write_digital,<br/>read_digital, read_analog,<br/>write_analog, pulse_in"]
-    end
+    class AdapterGPIOBase {
+        +GPIOImpl* impl()
+        +gpio_num_t rx_pin()
+        +gpio_num_t tx_pin()
+        +bool begin(adapter_config_t)
+    }
     
-    subgraph "Version-Specific Implementations"
-        GPIOImplV1["GPIOImplV1<br/>adapter_gpio_v1.cpp<br/>ESP-IDF 4.x<br/>rmt_config_t<br/>rmt_item32_t"]
-        GPIOImplV2["GPIOImplV2<br/>adapter_gpio_v2.cpp<br/>ESP-IDF 5.x+<br/>rmt_tx_channel_config_t<br/>rmt_symbol_word_t"]
-    end
+    class GPIOImpl {
+        <<abstract>>
+        #gpio_num_t _rx_pin
+        #gpio_num_t _tx_pin
+        #adapter_config_t _adapter_cfg
+        +gpio_num_t rx_pin()
+        +gpio_num_t tx_pin()
+        +begin(adapter_config_t)
+        +pinModeRX(Mode)
+        +writeDigitalRX(bool)
+        +readDigitalRX(bool&)
+        +writeAnalogRX(uint16_t)
+        +readAnalogRX(uint16_t&)
+        +pulseInRX(uint32_t&, int, uint32_t)
+        +pinModeTX(Mode)
+        +writeDigitalTX(bool)
+        +readDigitalTX(bool&)
+        +writeAnalogTX(uint16_t)
+        +readAnalogTX(uint16_t&)
+        +pulseInTX(uint32_t&, int, uint32_t)
+        #pin_mode(gpio_num_t, Mode)
+        #write_digital(gpio_num_t, bool)
+        #read_digital(gpio_num_t, bool&)
+        #write_analog(gpio_num_t, uint16_t)
+        #read_analog(uint16_t&, gpio_num_t)
+        #pulse_in(uint32_t&, gpio_num_t, int, uint32_t)
+    }
     
-    subgraph "Public Interface"
-        AdapterGPIO["AdapterGPIO<br/>User-facing class"]
-    end
+    class GPIOImplV1 {
+        -rmt_config_t _rx_config
+        -rmt_config_t _tx_config
+        +begin(adapter_config_t)
+        +writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +readWithTransaction(uint8_t*, size_t)
+    }
     
-    AdapterBase --> AdapterGPIOBase
-    AdapterGPIOBase --> GPIOImpl
-    GPIOImpl --> GPIOImplV1
-    GPIOImpl --> GPIOImplV2
-    AdapterGPIOBase --> AdapterGPIO
+    class GPIOImplV2 {
+        -rmt_channel_handle_t _rx_handle
+        -rmt_channel_handle_t _tx_handle
+        -rmt_rx_channel_config_t _rx_config
+        -rmt_tx_channel_config_t _tx_config
+        -uint8_t* _rx_buf
+        -SemaphoreHandle_t _sem
+        -static QueueHandle_t _receive_queue
+        -static TaskHandle_t _receive_task_handle
+        +begin(adapter_config_t)
+        +writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +readWithTransaction(uint8_t*, size_t)
+        +callbackReceive(...)
+        -createReceiveTask()
+        -receive_loop_task(void*)
+        -receive_loop(uint16_t)
+    }
     
-    VersionDetect["M5_UNIT_UNIFIED_USING_RMT_V2<br/>define in identify_functions.hpp"] -.selects.-> GPIOImplV1
-    VersionDetect -.selects.-> GPIOImplV2
+    class AdapterGPIO {
+        +AdapterGPIO(int8_t rx_pin, int8_t tx_pin)
+    }
+
+    Adapter <|-- AdapterGPIOBase
+    AdapterGPIOBase <|-- AdapterGPIO
+    Adapter.Impl <|-- GPIOImpl
+    GPIOImpl <|-- GPIOImplV1
+    GPIOImpl <|-- GPIOImplV2
+    AdapterGPIOBase o-- GPIOImpl
+    AdapterGPIO ..> GPIOImplV1 : "creates (RMT v1)"
+    AdapterGPIO ..> GPIOImplV2 : "creates (RMT v2)"
 ```
 
-**Sources:** [src/m5_unit_component/adapter_gpio.hpp:41-158](), [src/m5_unit_component/adapter_gpio_v1.cpp:117-297](), [src/m5_unit_component/adapter_gpio_v2.cpp:140-196]()
+The `AdapterGPIO` constructor instantiates either `GPIOImplV1` or `GPIOImplV2` based on the `M5_UNIT_UNIFIED_USING_RMT_V2` preprocessor flag.
 
-## ESP-IDF Version Detection
+**Sources:** [src/m5_unit_component/adapter_gpio.hpp:40-163](), [src/m5_unit_component/adapter_gpio_v1.cpp:117-297](), [src/m5_unit_component/adapter_gpio_v2.cpp:140-196]()
 
-The library automatically detects the ESP-IDF version and selects the appropriate RMT implementation at compile time.
+---
 
-### Version Detection Logic
+## Version Selection Mechanism
 
-| Define | Condition | RMT Version | ADC API |
-|--------|-----------|-------------|---------|
-| `M5_UNIT_UNIFIED_USING_RMT_V2` | ESP-IDF ≥ 5.0.0 | RMT v2 | Oneshot |
-| Not defined | ESP-IDF < 5.0.0 | RMT v1 | Legacy |
+The library uses conditional compilation to select between RMT v1 and v2 APIs based on the ESP-IDF version.
 
-The detection occurs in [src/m5_unit_component/identify_functions.hpp:22-25]():
+### Version Detection Flow
+
+```mermaid
+flowchart TD
+    Start["Compilation Start"] --> CheckIDF["Check ESP-IDF Version"]
+    CheckIDF --> IDF5{">= ESP-IDF 5.0.0?"}
+    IDF5 -->|Yes| DefineV2["Define M5_UNIT_UNIFIED_USING_RMT_V2"]
+    IDF5 -->|No| DefineV1["No special define<br/>(defaults to v1)"]
+    DefineV2 --> CompileV2["Compile adapter_gpio_v2.cpp"]
+    DefineV1 --> CompileV1["Compile adapter_gpio_v1.cpp"]
+    CompileV2 --> CreateV2["AdapterGPIO constructor<br/>creates GPIOImplV2"]
+    CompileV1 --> CreateV1["AdapterGPIO constructor<br/>creates GPIOImplV1"]
+    CreateV2 --> IncludeV2["Include RMT v2 headers:<br/>rmt_tx.h, rmt_rx.h, rmt_encoder.h"]
+    CreateV1 --> IncludeV1["Include RMT v1 headers:<br/>driver/rmt.h"]
+```
+
+The detection happens in [src/m5_unit_component/identify_functions.hpp:22-25]():
 
 ```cpp
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -83,451 +159,674 @@ The detection occurs in [src/m5_unit_component/identify_functions.hpp:22-25]():
 #endif
 ```
 
-### Conditional Compilation
+Guard checks prevent mixing:
+- [src/m5_unit_component/adapter_gpio_v1.cpp:307-309](): Prevents v1 from compiling when v2 is active
+- [src/m5_unit_component/adapter_gpio_v2.cpp:418-420](): Prevents v2 from compiling when v1 symbols are present
 
-The implementation files use conditional compilation to include only the relevant version:
+**Sources:** [src/m5_unit_component/identify_functions.hpp:13-27](), [src/m5_unit_component/adapter_gpio_v1.cpp:13-19](), [src/m5_unit_component/adapter_gpio_v2.cpp:12-15]()
 
-- **RMT v1**: [src/m5_unit_component/adapter_gpio_v1.cpp:13-306]() compiles when `M5_UNIT_UNIFIED_USING_RMT_V2` is not defined
-- **RMT v2**: [src/m5_unit_component/adapter_gpio_v2.cpp:12-416]() compiles when `M5_UNIT_UNIFIED_USING_RMT_V2` is defined
-
-**Sources:** [src/m5_unit_component/identify_functions.hpp:13-27](), [src/m5_unit_component/adapter_gpio_v1.cpp:13](), [src/m5_unit_component/adapter_gpio_v2.cpp:12]()
+---
 
 ## GPIO Operations
 
-The `AdapterGPIOBase::GPIOImpl` class provides fundamental GPIO operations that work across all ESP32 variants.
+The `GPIOImpl` base class provides fundamental GPIO operations independent of the RMT subsystem.
 
-### Digital Operations
+### GPIO Modes
+
+| Mode Enum | ESP-IDF Configuration | Description |
+|-----------|----------------------|-------------|
+| `gpio::Mode::Input` | `GPIO_MODE_INPUT` | Digital input, no pull resistors |
+| `gpio::Mode::Output` | `GPIO_MODE_OUTPUT` | Digital output |
+| `gpio::Mode::Pullup` | `GPIO_MODE_INPUT` + `GPIO_PULLUP_ENABLE` | Input with pull-up |
+| `gpio::Mode::InputPullup` | `GPIO_MODE_INPUT` + `GPIO_PULLUP_ENABLE` | Input with pull-up (alias) |
+| `gpio::Mode::Pulldown` | `GPIO_MODE_INPUT` + `GPIO_PULLDOWN_ENABLE` | Input with pull-down |
+| `gpio::Mode::InputPulldown` | `GPIO_MODE_INPUT` + `GPIO_PULLDOWN_ENABLE` | Input with pull-down (alias) |
+| `gpio::Mode::OpenDrain` | `GPIO_MODE_OUTPUT_OD` + `GPIO_PULLUP_ENABLE` | Open-drain output with pull-up |
+| `gpio::Mode::OutputOpenDrain` | `GPIO_MODE_OUTPUT_OD` | Open-drain output, no pull-up |
+| `gpio::Mode::Analog` | `GPIO_MODE_DISABLE` | Analog mode (for ADC/DAC) |
+| `gpio::Mode::RmtRX` | N/A | RMT receive mode |
+| `gpio::Mode::RmtTX` | N/A | RMT transmit mode |
+| `gpio::Mode::RmtRXTX` | N/A | RMT bidirectional mode |
+
+The mode configuration table is defined at [src/m5_unit_component/adapter_gpio.cpp:45-145]() as `gpio_cfg_table[]`.
+
+### Digital I/O Operations
 
 ```mermaid
 graph LR
-    subgraph "Pin Configuration"
-        pinMode["pin_mode()<br/>gpio_config()"]
-        ModeEnum["gpio::Mode enum<br/>Input, Output,<br/>InputPullup, etc."]
+    subgraph "Digital Operations"
+        WriteRX["writeDigitalRX(bool)"] --> WriteImpl["write_digital(rx_pin, bool)"]
+        WriteTX["writeDigitalTX(bool)"] --> WriteImpl
+        WriteImpl --> GPIOSet["gpio_set_level(pin, level)"]
+        
+        ReadRX["readDigitalRX(bool&)"] --> ReadImpl["read_digital(rx_pin, bool&)"]
+        ReadTX["readDigitalTX(bool&)"] --> ReadImpl
+        ReadImpl --> GPIOGet["gpio_get_level(pin)"]
     end
-    
-    subgraph "Digital I/O"
-        writeDigital["write_digital()<br/>gpio_set_level()"]
-        readDigital["read_digital()<br/>gpio_get_level()"]
-    end
-    
-    subgraph "Configuration Table"
-        ConfigTable["gpio_cfg_table[]<br/>adapter_gpio.cpp:45-145<br/>9 predefined configs"]
-    end
-    
-    ModeEnum --> pinMode
-    ConfigTable --> pinMode
-    pinMode --> writeDigital
-    pinMode --> readDigital
 ```
 
-### Pin Mode Configuration
+Implementation at [src/m5_unit_component/adapter_gpio.cpp:360-371]():
+- `write_digital()`: Calls `gpio_set_level(pin, high)`
+- `read_digital()`: Calls `gpio_get_level(pin)` and returns boolean state
 
-The adapter uses a pre-configured table of `gpio_config_t` structures for different pin modes. Each mode is mapped to a specific configuration:
+### Analog I/O Operations
 
-| Mode | GPIO Mode | Pull-up | Pull-down |
-|------|-----------|---------|-----------|
-| `Input` | `GPIO_MODE_INPUT` | Disabled | Disabled |
-| `Output` | `GPIO_MODE_OUTPUT` | Disabled | Disabled |
-| `InputPullup` | `GPIO_MODE_INPUT` | Enabled | Disabled |
-| `InputPulldown` | `GPIO_MODE_INPUT` | Disabled | Enabled |
-| `OpenDrain` | `GPIO_MODE_OUTPUT_OD` | Enabled | Disabled |
-| `OutputOpenDrain` | `GPIO_MODE_OUTPUT_OD` | Disabled | Disabled |
-| `Analog` | `GPIO_MODE_DISABLE` | Disabled | Disabled |
+#### ADC (Analog-to-Digital Conversion)
 
-The `pin_mode()` function at [src/m5_unit_component/adapter_gpio.cpp:349-358]() applies these configurations.
+The library supports ADC on multiple ESP32 variants with chip-specific GPIO-to-ADC channel mapping:
 
-**Sources:** [src/m5_unit_component/adapter_gpio.cpp:44-145](), [src/m5_unit_component/types.hpp:60-74](), [src/m5_unit_component/adapter_gpio.cpp:349-358]()
+| Chip | ADC1 GPIOs | ADC2 GPIOs | Notes |
+|------|-----------|-----------|-------|
+| ESP32 | GPIO32-39 (channels 4-7, 0-3) | GPIO0, 2, 4, 12-15, 25-27 | ADC2 may conflict with WiFi |
+| ESP32-S2/S3 | GPIO1-10 (channels 0-9) | GPIO11-20 (channels 0-9) | 10 channels each |
+| ESP32-C3/C2 | GPIO0-4 (channels 0-4) | GPIO5 (channel 0) | Limited channels |
+| ESP32-C6/H2 | GPIO0-6 (channels 0-6) | None | Single ADC unit |
+| ESP32-P4 | GPIO16-23 (channels 0-7) | GPIO49-54 (channels 0-5) | Extended range |
 
-### Analog Operations
+The mapping tables are defined at [src/m5_unit_component/adapter_gpio.cpp:147-294]() as `gpio_to_adc_table[]`.
 
-The adapter provides ADC (Analog-to-Digital Converter) and DAC (Digital-to-Analog Converter) operations with automatic channel mapping.
+**ADC Implementation Differences:**
 
-#### ADC Channel Mapping
+ESP-IDF 5.x (Oneshot API) at [src/m5_unit_component/adapter_gpio.cpp:406-438]():
+```
+1. Create adc_oneshot_unit_handle_t
+2. Configure channel with adc_oneshot_chan_cfg_t (12-bit, 0-3.3V attenuation)
+3. Read with adc_oneshot_read()
+4. Delete handle with adc_oneshot_del_unit()
+```
 
-Each ESP32 variant has different GPIO-to-ADC channel mappings. The adapter uses lookup tables to convert GPIO numbers to ADC channels:
+ESP-IDF 4.x (Legacy API) at [src/m5_unit_component/adapter_gpio.cpp:440-460]():
+```
+ADC1: adc1_config_width() + adc1_config_channel_atten() + adc1_get_raw()
+ADC2: adc2_get_raw() (may fail if WiFi active)
+```
+
+#### DAC (Digital-to-Analog Conversion)
+
+DAC is only supported on ESP32 GPIO25 and GPIO26. Implementation at [src/m5_unit_component/adapter_gpio.cpp:373-389]():
+- Uses `dac_output_enable()` + `dac_output_voltage()` for ESP-IDF with DAC support
+- Falls back to Arduino `analogWrite()` if DAC headers unavailable
+
+### Pulse Measurement
+
+The `pulse_in()` function measures pulse duration in microseconds at [src/m5_unit_component/adapter_gpio.cpp:463-499]():
 
 ```mermaid
-graph TB
-    subgraph "ADC Read Flow"
-        GPIO["GPIO Pin Number"]
-        LUT["gpio_to_adc_table[]<br/>adapter_gpio.cpp:148-294<br/>Chip-specific mapping"]
-        Channel["ADC Channel<br/>0-9: ADC1<br/>10-19: ADC2"]
-        API["ADC API Selection"]
+sequenceDiagram
+    participant App as Application
+    participant PI as pulse_in()
+    participant GPIO as gpio_get_level()
+    participant Timer as esp_timer_get_time()
+    
+    App->>PI: pulse_in(duration, pin, state, timeout)
+    PI->>Timer: start = get_time()
+    
+    loop Wait for previous pulse to end
+        PI->>GPIO: Check if pin == state
+        PI->>Timer: Check timeout
     end
     
-    subgraph "ESP-IDF 4.x (Legacy)"
-        ADC1_V1["adc1_get_raw()<br/>adc1_config_channel_atten()"]
-        ADC2_V1["adc2_get_raw()"]
+    loop Wait for pulse to start
+        PI->>GPIO: Check if pin == state
+        PI->>Timer: Check timeout
     end
     
-    subgraph "ESP-IDF 5.x+ (Oneshot)"
-        Oneshot["adc_oneshot_new_unit()<br/>adc_oneshot_config_channel()<br/>adc_oneshot_read()"]
+    PI->>Timer: pulse_start = get_time()
+    
+    loop Wait for pulse to end
+        PI->>GPIO: Check if pin == state
+        PI->>Timer: Check timeout
     end
     
-    GPIO --> LUT
-    LUT --> Channel
-    Channel --> API
-    API --> ADC1_V1
-    API --> ADC2_V1
-    API --> Oneshot
+    PI->>Timer: pulse_end = get_time()
+    PI->>App: duration = pulse_end - pulse_start
 ```
 
-Example ADC mappings for ESP32:
-- GPIO 36-39: ADC1 channels 0-3
-- GPIO 32-35: ADC1 channels 4-7
-- GPIO 0, 2, 4, 12-15, 25-27: ADC2 channels
+**Parameters:**
+- `duration`: Output variable receiving pulse duration in microseconds
+- `pin`: GPIO pin number
+- `state`: Logic level to measure (0 or 1)
+- `timeout_us`: Maximum wait time in microseconds (default 30000)
 
-The `read_analog()` implementation at [src/m5_unit_component/adapter_gpio.cpp:391-461]() handles both ESP-IDF 4.x and 5.x APIs.
+**Returns:** `m5::hal::error::error_t::OK` on success, `TIMEOUT_ERROR` if pulse not detected within timeout.
 
-#### DAC Output
+**Sources:** [src/m5_unit_component/adapter_gpio.cpp:349-499]()
 
-DAC is only supported on GPIO 25 and 26 (ESP32 only). The `write_analog()` function at [src/m5_unit_component/adapter_gpio.cpp:373-389]() outputs an 8-bit value (0-255).
+---
 
-**Sources:** [src/m5_unit_component/adapter_gpio.cpp:148-294](), [src/m5_unit_component/adapter_gpio.cpp:298-305](), [src/m5_unit_component/adapter_gpio.cpp:391-461](), [src/m5_unit_component/adapter_gpio.cpp:373-389]()
+## RMT Transmission Fundamentals
 
-### Pulse Timing
+Both RMT versions transmit and receive data as sequences of pulses encoded as level-duration pairs.
 
-The `pulse_in()` function at [src/m5_unit_component/adapter_gpio.cpp:463-499]() measures pulse duration using `esp_timer_get_time()` for microsecond precision:
-
-1. Wait for any previous pulse to end
-2. Wait for the pulse to start (specified state)
-3. Measure time until pulse ends
-4. Return duration in microseconds
-
-This is useful for sensors like ultrasonic distance sensors that communicate via pulse width.
-
-**Sources:** [src/m5_unit_component/adapter_gpio.cpp:463-499]()
-
-## RMT Peripheral
-
-The RMT (Remote Control) peripheral enables precise transmission and reception of pulse-coded signals, commonly used for protocols like WS2812 (NeoPixel), infrared remotes, and RF433.
-
-### RMT Item Structures
-
-The basic unit of RMT data differs between versions:
-
-| Version | Type | Members |
-|---------|------|---------|
-| RMT v1 | `rmt_item32_t` | `duration0`, `level0`, `duration1`, `level1` |
-| RMT v2 | `rmt_symbol_word_t` | `duration0`, `level0`, `duration1`, `level1` |
-
-Both represent two pulse edges in a single 32-bit word. The type alias `m5::unit::gpio::m5_rmt_item_t` at [src/m5_unit_component/types.hpp:113-117]() automatically selects the correct type.
-
-**Sources:** [src/m5_unit_component/types.hpp:113-117]()
-
-## Configuration
-
-The `gpio::adapter_config_t` structure at [src/m5_unit_component/types.hpp:80-110]() provides unified configuration for both RMT versions.
-
-### Configuration Structure
+### RMT Data Format
 
 ```mermaid
-graph TB
-    subgraph "adapter_config_t"
-        Mode["mode: gpio::Mode<br/>RmtRX, RmtTX, RmtRXTX"]
-        RXConfig["rx: rx_config_t"]
-        TXConfig["tx: tx_config_t"]
+graph LR
+    subgraph "RMT Item/Symbol Structure"
+        Item["32-bit Item/Symbol"] --> Dur0["duration0 (15 bits)"]
+        Item --> Lvl0["level0 (1 bit)"]
+        Item --> Dur1["duration1 (15 bits)"]
+        Item --> Lvl1["level1 (1 bit)"]
     end
     
-    subgraph "Common config_t Members"
-        TickNS["tick_ns: uint32_t<br/>RMT resolution"]
-        GPIO["gpio_num: gpio_num_t<br/>Pin assignment"]
-        MemBlocks["mem_blocks: uint8_t<br/>Buffer size"]
-        Invert["invert_signal: bool<br/>Logic inversion"]
-        DMA["with_dma: bool<br/>(v2 only)"]
+    subgraph "Encoding Example"
+        Example["Pulse: 100ns high, 200ns low"] --> Encode["1 item:<br/>duration0=10 (if 1 tick=10ns)<br/>level0=1<br/>duration1=20<br/>level1=0"]
     end
-    
-    subgraph "TX-Specific"
-        LoopCount["loop_count: uint16_t"]
-        IdleOutput["idle_output_enabled: bool"]
-        IdleLevel["idle_level_high: bool"]
-        LoopEn["loop_enabled: bool"]
-    end
-    
-    subgraph "RX-Specific"
-        RingBuffer["ring_buffer_size: uint16_t<br/>(v1 only)"]
-        FilterTicks["filter_ticks_threshold: uint16_t"]
-        IdleTicks["idle_ticks_threshold: uint16_t"]
-        FilterEn["filter_enabled: bool"]
-    end
-    
-    Mode --> RXConfig
-    Mode --> TXConfig
-    RXConfig --> TickNS
-    RXConfig --> GPIO
-    RXConfig --> MemBlocks
-    TXConfig --> TickNS
-    TXConfig --> GPIO
-    TXConfig --> MemBlocks
-    
-    TXConfig --> LoopCount
-    TXConfig --> IdleOutput
-    TXConfig --> IdleLevel
-    TXConfig --> LoopEn
-    
-    RXConfig --> RingBuffer
-    RXConfig --> FilterTicks
-    RXConfig --> IdleTicks
-    RXConfig --> FilterEn
 ```
 
-### Timing Resolution Calculation
+- **RMT v1** uses `rmt_item32_t` (defined in `driver/rmt.h`)
+- **RMT v2** uses `rmt_symbol_word_t` (defined in `driver/rmt_types.h`)
+- Both are 32-bit structures with identical bit layout for compatibility
 
-The adapter provides helper functions to calculate timing parameters:
+### Tick Time Configuration
 
-**For RMT v1** ([src/m5_unit_component/adapter_gpio.cpp:324-333]()):
-```cpp
-uint8_t calculate_rmt_clk_div(uint32_t apb_freq_hz, uint32_t tick_ns)
+The `adapter_config_t` structure specifies tick times in nanoseconds. The library calculates hardware clock dividers:
+
+**RMT v1 Clock Divider Calculation** at [src/m5_unit_component/adapter_gpio.cpp:324-333]():
 ```
-Calculates the clock divider (1-255) that produces the desired tick duration.
-
-**For RMT v2** ([src/m5_unit_component/adapter_gpio.cpp:335-345]()):
-```cpp
-uint32_t calculate_rmt_resolution_hz(uint32_t apb_freq_hz, uint32_t tick_ns)
+clk_div = (apb_freq_hz * tick_ns + 500) / 1,000,000,000
+clk_div = clamp(clk_div, 1, 255)
 ```
-Calculates the resolution frequency that produces the desired tick duration.
 
-**Sources:** [src/m5_unit_component/types.hpp:80-110](), [src/m5_unit_component/adapter_gpio.cpp:324-345]()
+**RMT v2 Resolution Calculation** at [src/m5_unit_component/adapter_gpio.cpp:335-345]():
+```
+target_hz = 1,000,000,000 / tick_ns
+clk_div = (apb_freq_hz + target_hz/2) / target_hz
+resolution_hz = apb_freq_hz / clk_div
+```
 
-## RMT v1 Implementation (ESP-IDF 4.x)
+**Sources:** [src/m5_unit_component/adapter_gpio.hpp:22-37](), [src/m5_unit_component/adapter_gpio.cpp:324-346]()
+
+---
+
+## RMT v1 Implementation
+
+RMT v1 uses the legacy ESP-IDF 4.x driver with manual channel management and blocking operations.
 
 ### Channel Management
 
-RMT v1 uses static channel allocation tracked by a bitmap at [src/m5_unit_component/adapter_gpio_v1.cpp:21-47]():
+RMT v1 has a fixed number of channels (chip-dependent):
+- **ESP32**: 8 channels (0-7), any can be TX or RX
+- **ESP32-S3**: 8 channels, but RX limited to channels 4-7
+- **ESP32-C6**: 4 channels, RX limited to channels 2-3
 
-```mermaid
-graph LR
-    subgraph "Channel Allocation"
-        Bitmap["using_rmt_channel_bits<br/>static uint32_t<br/>Tracks used channels"]
-        Retrieve["retrieve_available_rmt_channel()<br/>Finds free channel"]
-        Declare["declrare_use_rmt_channel()<br/>Marks channel as used"]
-        Clear["clear_use_rmt_channel()<br/>Releases channel"]
-    end
-    
-    Retrieve --> Bitmap
-    Declare --> Bitmap
-    Clear --> Bitmap
+Channel allocation at [src/m5_unit_component/adapter_gpio_v1.cpp:20-47]():
+- Global bitmap `using_rmt_channel_bits` tracks allocated channels
+- `retrieve_available_rmt_channel()` finds first free channel
+- `declrare_use_rmt_channel()` marks channel as in-use
+- `clear_use_rmt_channel()` releases channel on destructor
+
+### Configuration Structures
+
+#### TX Configuration
+
+Function `to_rmt_config_tx()` at [src/m5_unit_component/adapter_gpio_v1.cpp:49-60]() creates `rmt_config_t`:
+
+| Field | Source | Description |
+|-------|--------|-------------|
+| `rmt_mode` | Constant | `RMT_MODE_TX` |
+| `channel` | Auto-allocated | Retrieved from bitmap |
+| `gpio_num` | Parameter | TX pin |
+| `mem_block_num` | `cfg.tx.mem_blocks` | Memory blocks (1-8) |
+| `clk_div` | Calculated | From `tick_ns` using APB frequency |
+| `tx_config.loop_en` | `cfg.tx.loop_enabled` | Enable looping transmission |
+| `tx_config.idle_output_en` | `cfg.tx.idle_output_enabled` | Drive idle level |
+| `tx_config.idle_level` | `cfg.tx.idle_level_high` | Idle level (high/low) |
+
+Signal inversion at [src/m5_unit_component/adapter_gpio_v1.cpp:168-170]():
+```cpp
+if (_adapter_cfg.tx.invert_signal) {
+    gpio_matrix_out(_tx_config.gpio_num, _tx_config.channel + RMT_SIG_OUT0_IDX, true, false);
+}
 ```
 
-Some ESP32 variants have channel restrictions:
-- **ESP32S3**: RX channels 4-7 only
-- **ESP32C6**: RX channels 2-3 only
-- **ESP32**: Any channel 0-7 for RX/TX
+#### RX Configuration
 
-**Sources:** [src/m5_unit_component/adapter_gpio_v1.cpp:21-47](), [src/m5_unit_component/adapter_gpio_v1.cpp:178-184]()
+Function `to_rmt_config_rx()` at [src/m5_unit_component/adapter_gpio_v1.cpp:62-74]() creates `rmt_config_t`:
 
-### Initialization Flow
+| Field | Source | Description |
+|-------|--------|-------------|
+| `rmt_mode` | Constant | `RMT_MODE_RX` |
+| `mem_block_num` | `cfg.rx.mem_blocks` | Memory blocks (1-8) |
+| `clk_div` | Calculated | From `tick_ns` |
+| `rx_config.filter_en` | `cfg.rx.filter_enabled` | Enable glitch filter |
+| `rx_config.filter_ticks_thresh` | Calculated | `filter_ticks_threshold * 1000 / tick_ns` |
+| `rx_config.idle_threshold` | Calculated | `idle_ticks_threshold * 1000 / tick_ns` |
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant GPIOImplV1
-    participant ESP_IDF as ESP-IDF RMT Driver
-    
-    User->>GPIOImplV1: begin(adapter_config_t)
-    
-    alt TX Mode
-        GPIOImplV1->>GPIOImplV1: retrieve_available_rmt_channel()
-        GPIOImplV1->>GPIOImplV1: to_rmt_config_tx()
-        GPIOImplV1->>ESP_IDF: rmt_config()
-        GPIOImplV1->>ESP_IDF: rmt_driver_install()
-        Note over GPIOImplV1,ESP_IDF: Optional: gpio_matrix_out() for invert
-        GPIOImplV1->>GPIOImplV1: declrare_use_rmt_channel()
-    end
-    
-    alt RX Mode
-        GPIOImplV1->>GPIOImplV1: retrieve_available_rmt_channel(first)
-        GPIOImplV1->>GPIOImplV1: to_rmt_config_rx()
-        GPIOImplV1->>ESP_IDF: rmt_config()
-        GPIOImplV1->>ESP_IDF: rmt_driver_install(ring_buffer_size)
-        Note over GPIOImplV1,ESP_IDF: Optional: gpio_matrix_in() for invert
-        GPIOImplV1->>ESP_IDF: rmt_rx_start(channel, true)
-        GPIOImplV1->>ESP_IDF: xRingbufferReceive() discard garbage
-    end
-```
-
-**Sources:** [src/m5_unit_component/adapter_gpio_v1.cpp:138-233]()
-
-### TX/RX Operations
-
-**Transmit** ([src/m5_unit_component/adapter_gpio_v1.cpp:235-258]()):
-- Uses `rmt_write_items()` to send `rmt_item32_t` array
-- Optionally calls `rmt_wait_tx_done()` if `waitMs` is specified
-
-**Receive** ([src/m5_unit_component/adapter_gpio_v1.cpp:260-293]()):
-- Uses `rmt_get_ringbuf_handle()` to access FreeRTOS ring buffer
-- Calls `xRingbufferReceive()` with 50ms timeout
-- Returns received length in first 2 bytes, followed by `rmt_item32_t` data
-
-**Sources:** [src/m5_unit_component/adapter_gpio_v1.cpp:235-293]()
-
-## RMT v2 Implementation (ESP-IDF 5.x+)
-
-### Architecture
-
-RMT v2 uses a handle-based API with separate TX and RX channel types:
-
-```mermaid
-graph TB
-    subgraph "RMT v2 Components"
-        TXHandle["rmt_channel_handle_t _tx_handle<br/>Transmit channel"]
-        RXHandle["rmt_channel_handle_t _rx_handle<br/>Receive channel"]
-        Encoder["rmt_encoder_handle_t copy_encoder<br/>Shared copy encoder"]
-    end
-    
-    subgraph "Configuration"
-        TXConfig["rmt_tx_channel_config_t<br/>resolution_hz, mem_block_symbols,<br/>with_dma, invert_out"]
-        RXConfig["rmt_rx_channel_config_t<br/>resolution_hz, mem_block_symbols,<br/>with_dma, invert_in"]
-        TransmitConfig["rmt_transmit_config_t<br/>loop_count, eot_level"]
-        ReceiveConfig["rmt_receive_config_t<br/>signal_range_min/max_ns"]
-    end
-    
-    subgraph "Memory Management"
-        DMABuffer["DMA-capable buffer<br/>heap_caps_malloc(MALLOC_CAP_DMA)"]
-        Semaphore["SemaphoreHandle_t _sem<br/>Protects RX buffer"]
-    end
-    
-    TXHandle --> TXConfig
-    RXHandle --> RXConfig
-    TXHandle --> Encoder
-    RXHandle --> DMABuffer
-    RXHandle --> Semaphore
-```
-
-**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:179-196]()
-
-### Initialization Flow
+### Initialization Sequence
 
 ```mermaid
 sequenceDiagram
-    participant User
-    participant GPIOImplV2
-    participant ESP_IDF as ESP-IDF RMT v2 API
+    participant App as Application
+    participant Begin as GPIOImplV1::begin()
+    participant RMT as ESP-IDF RMT Driver
+    participant Ring as Ring Buffer
     
-    User->>GPIOImplV2: begin(adapter_config_t)
+    App->>Begin: begin(adapter_config_t)
     
     alt TX Mode
-        GPIOImplV2->>GPIOImplV2: to_rmt_tx_config()
-        GPIOImplV2->>ESP_IDF: rmt_new_tx_channel()
-        GPIOImplV2->>ESP_IDF: rmt_enable(_tx_handle)
-        GPIOImplV2->>GPIOImplV2: to_rmt_transmit_config()
+        Begin->>Begin: retrieve_available_rmt_channel()
+        Begin->>Begin: to_rmt_config_tx()
+        Begin->>RMT: rmt_config(&_tx_config)
+        Begin->>RMT: rmt_driver_install(channel, 0, 0)
+        opt Invert Signal
+            Begin->>RMT: gpio_matrix_out(..., invert=true)
+        end
+        Begin->>Begin: declrare_use_rmt_channel()
     end
     
     alt RX Mode
-        GPIOImplV2->>GPIOImplV2: createReceiveTask()
-        GPIOImplV2->>GPIOImplV2: heap_caps_malloc(DMA buffer)
-        GPIOImplV2->>GPIOImplV2: to_rmt_rx_config()
-        GPIOImplV2->>ESP_IDF: rmt_new_rx_channel()
-        GPIOImplV2->>ESP_IDF: rmt_rx_register_event_callbacks(callbackReceive)
-        Note over GPIOImplV2: GPIO reset sequence for StampS3
-        GPIOImplV2->>ESP_IDF: rmt_enable(_rx_handle)
-        GPIOImplV2->>GPIOImplV2: to_rmt_receive_config()
-        GPIOImplV2->>ESP_IDF: rmt_receive() kick start
+        Begin->>Begin: retrieve_available_rmt_channel(first)
+        Begin->>Begin: to_rmt_config_rx()
+        Begin->>RMT: rmt_config(&_rx_config)
+        Begin->>RMT: rmt_driver_install(channel, ring_buffer_size, 0)
+        opt Invert Signal
+            Begin->>RMT: gpio_matrix_in(..., invert=true)
+        end
+        Begin->>RMT: rmt_rx_start(channel, true)
+        Begin->>RMT: rmt_get_ringbuf_handle(&rb)
+        Begin->>Ring: xRingbufferReceive() - discard garbage
+        Begin->>Ring: vRingbufferReturnItem()
     end
     
-    GPIOImplV2->>ESP_IDF: rmt_new_copy_encoder()
+    Begin->>App: return true
 ```
 
-**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:198-298]()
+The RX channel starts immediately and discards initial garbage data at [src/m5_unit_component/adapter_gpio_v1.cpp:221-230]().
 
-### Asynchronous RX with Callbacks
+### Data Transmission
 
-RMT v2 uses an interrupt-driven callback system:
+TX operation at [src/m5_unit_component/adapter_gpio_v1.cpp:235-258]():
+
+```mermaid
+flowchart TD
+    Write["writeWithTransaction(data, len, waitMs)"] --> CheckCh{"Valid channel?"}
+    CheckCh -->|No| Error["Return UNKNOWN_ERROR"]
+    CheckCh -->|Yes| RMTWrite["rmt_write_items(channel, items, count, false)"]
+    RMTWrite --> CheckWait{"waitMs > 0?"}
+    CheckWait -->|No| Success["Return OK"]
+    CheckWait -->|Yes| Wait["rmt_wait_tx_done(channel, waitMs)"]
+    Wait --> WaitOK{"Success?"}
+    WaitOK -->|Yes| Success
+    WaitOK -->|No| Error
+```
+
+**Non-blocking mode:** `waitMs = 0` queues transmission and returns immediately.
+**Blocking mode:** `waitMs > 0` waits for transmission completion.
+
+### Data Reception
+
+RX operation at [src/m5_unit_component/adapter_gpio_v1.cpp:260-293]():
+
+```mermaid
+flowchart TD
+    Read["readWithTransaction(data, len)"] --> CheckCh{"Valid channel?"}
+    CheckCh -->|No| Error["Return UNKNOWN_ERROR"]
+    CheckCh -->|Yes| GetRB["rmt_get_ringbuf_handle(&rb)"]
+    GetRB --> Receive["xRingbufferReceive(rb, &rx_size, 50ms)"]
+    Receive --> GotData{"items != NULL?"}
+    GotData -->|No| WriteZero["*(uint16_t*)data = 0"]
+    GotData -->|Yes| CopyData["Copy rx_size bytes to data+2<br/>Write rx_size to data[0:1]"]
+    CopyData --> Return["vRingbufferReturnItem(rb, items)"]
+    WriteZero --> ReturnTimeout["Return TIMEOUT_ERROR"]
+    Return --> ReturnOK["Return OK"]
+```
+
+**Output format:** First 2 bytes contain received length, followed by RMT items.
+
+**Sources:** [src/m5_unit_component/adapter_gpio_v1.cpp:1-310]()
+
+---
+
+## RMT v2 Implementation
+
+RMT v2 uses the modern ESP-IDF 5.x driver with automatic resource management, DMA support, and asynchronous callbacks.
+
+### Key Improvements Over v1
+
+| Feature | RMT v1 | RMT v2 |
+|---------|--------|--------|
+| Channel Management | Manual bitmap | Automatic allocation |
+| Resource Cleanup | Manual uninstall | Automatic via handles |
+| DMA Support | No | Yes (`flags.with_dma`) |
+| RX Pattern | Ring buffer polling | ISR callback + FreeRTOS task |
+| Memory Allocation | Fixed blocks | Configurable symbols |
+| API Style | Blocking | Async with callbacks |
+
+### Configuration Structures
+
+#### TX Configuration
+
+Function `to_rmt_tx_config()` at [src/m5_unit_component/adapter_gpio_v2.cpp:23-35]():
+
+| Field | Source | Description |
+|-------|--------|-------------|
+| `gpio_num` | Parameter | TX pin |
+| `clk_src` | `RMT_CLK_SRC_DEFAULT` | Clock source |
+| `resolution_hz` | Calculated | From `tick_ns` and APB frequency |
+| `mem_block_symbols` | `cfg.tx.mem_blocks * SOC_RMT_MEM_WORDS_PER_CHANNEL` | Memory size in symbols |
+| `trans_queue_depth` | 4 | Transmission queue depth |
+| `flags.with_dma` | `cfg.tx.with_dma` | Enable DMA transfers |
+| `flags.io_loop_back` | `cfg.tx.loop_enabled` | Loopback mode |
+| `flags.invert_out` | `cfg.tx.invert_signal` | Invert output signal |
+
+#### RX Configuration
+
+Function `to_rmt_rx_config()` at [src/m5_unit_component/adapter_gpio_v2.cpp:37-47]():
+
+| Field | Source | Description |
+|-------|--------|-------------|
+| `gpio_num` | Parameter | RX pin |
+| `clk_src` | `RMT_CLK_SRC_DEFAULT` | Clock source |
+| `resolution_hz` | Calculated | From `tick_ns` |
+| `mem_block_symbols` | `cfg.rx.mem_blocks * SOC_RMT_MEM_WORDS_PER_CHANNEL` | Memory size |
+| `flags.with_dma` | `cfg.rx.with_dma` | Enable DMA |
+| `flags.invert_in` | `cfg.rx.invert_signal` | Invert input signal |
+
+### Initialization Sequence
+
+```mermaid
+sequenceDiagram
+    participant App as Application
+    participant Begin as GPIOImplV2::begin()
+    participant RMT as ESP-IDF RMT v2 Driver
+    participant Task as FreeRTOS
+    participant Encoder as Copy Encoder
+    
+    App->>Begin: begin(adapter_config_t)
+    
+    alt TX Mode
+        Begin->>Begin: to_rmt_tx_config()
+        Begin->>RMT: rmt_new_tx_channel(&config, &_tx_handle)
+        Begin->>RMT: rmt_enable(_tx_handle)
+        Begin->>Begin: to_rmt_transmit_config()
+    end
+    
+    alt RX Mode
+        Begin->>Task: createReceiveTask()
+        Task->>Task: xQueueCreate(16)
+        Task->>Task: xTaskCreateUniversal(receive_loop_task)
+        Begin->>Begin: heap_caps_malloc(size, DMA|32BIT)
+        Begin->>Begin: to_rmt_rx_config()
+        Begin->>RMT: rmt_new_rx_channel(&config, &_rx_handle)
+        Begin->>RMT: rmt_rx_register_event_callbacks(&cbs, this)
+        Note over Begin: StampS3 workaround: pulse GPIO
+        Begin->>RMT: rmt_enable(_rx_handle)
+        Begin->>Begin: to_rmt_receive_config()
+        Begin->>RMT: rmt_receive(_rx_handle, buf, len, &config)
+    end
+    
+    Begin->>Encoder: rmt_new_copy_encoder(&enc_cfg, &copy_encoder)
+    Begin->>App: return true
+```
+
+The StampS3 workaround at [src/m5_unit_component/adapter_gpio_v2.cpp:257-267]() sends a reset pulse on the RX pin before starting reception.
+
+### RX Callback and Task Architecture
+
+```mermaid
+flowchart TD
+    subgraph "ISR Context"
+        ISR["callbackReceive()<br/>(IRAM_ATTR)"] --> GetLen["Calculate received length:<br/>num_symbols * sizeof(rmt_symbol_word_t)"]
+        GetLen --> Queue["xQueueSendFromISR(_receive_queue, &callback_data)"]
+    end
+    
+    subgraph "Task Context"
+        TaskLoop["receive_loop_task()"] --> WaitQueue["xQueueReceive(_receive_queue)"]
+        WaitQueue --> GotData{"callback_struct_t<br/>received?"}
+        GotData -->|Yes| CallLoop["me->receive_loop(len)"]
+        CallLoop --> Lock["xSemaphoreTake(_sem)"]
+        Lock --> Store["Store _receive_len"]
+        Store --> Rearm["rmt_receive(_rx_handle, buf, len, &config)"]
+        Rearm --> Unlock["xSemaphoreGive(_sem)"]
+        Unlock --> TaskLoop
+        GotData -->|No| TaskLoop
+    end
+    
+    subgraph "Application Context"
+        App["readWithTransaction()"] --> TakeSem["xSemaphoreTake(_sem)"]
+        TakeSem --> CopyLen["Read _receive_len"]
+        CopyLen --> CopyBuf["memcpy(data+2, _rx_buf, len)"]
+        CopyBuf --> GiveSem["xSemaphoreGive(_sem)"]
+    end
+    
+    ISR -.triggers.-> TaskLoop
+    Store -.synchronizes.-> App
+```
+
+Implementation details:
+- **ISR Callback** at [src/m5_unit_component/adapter_gpio_v2.cpp:395-404](): Runs in interrupt context, queues data length
+- **Receive Task** at [src/m5_unit_component/adapter_gpio_v2.cpp:353-375](): Runs continuously, re-arms RMT receive after each packet
+- **Semaphore Protection** at [src/m5_unit_component/adapter_gpio_v2.cpp:335-344](): Protects `_rx_buf` and `_receive_len` from concurrent access
+
+### Data Transmission
+
+TX operation at [src/m5_unit_component/adapter_gpio_v2.cpp:300-321]():
+
+```mermaid
+flowchart TD
+    Write["writeWithTransaction(data, len, waitMs)"] --> CheckHandle{"Valid _tx_handle?"}
+    CheckHandle -->|No| Error["Return UNKNOWN_ERROR"]
+    CheckHandle -->|Yes| Transmit["rmt_transmit(_tx_handle,<br/>copy_encoder, data, len, &config)"]
+    Transmit --> CheckWait{"waitMs > 0?"}
+    CheckWait -->|No| Success["Return OK"]
+    CheckWait -->|Yes| Wait["rmt_tx_wait_all_done(_tx_handle,<br/>waitMs == MAX ? -1 : waitMs)"]
+    Wait --> WaitOK{"Success?"}
+    WaitOK -->|Yes| Success
+    WaitOK -->|No| Error
+```
+
+**Key differences from v1:**
+- Uses `rmt_transmit()` instead of `rmt_write_items()`
+- Requires `copy_encoder` to copy raw data
+- Non-blocking by default (`queue_nonblocking = 1` in transmit config)
+
+### Data Reception
+
+RX operation at [src/m5_unit_component/adapter_gpio_v2.cpp:323-351]():
+
+```mermaid
+flowchart TD
+    Read["readWithTransaction(data, len)"] --> CheckHandle{"Valid _rx_handle?"}
+    CheckHandle -->|No| Error["Return UNKNOWN_ERROR"]
+    CheckHandle -->|Yes| Lock["xSemaphoreTake(_sem, portMAX_DELAY)"]
+    Lock --> ReadLen["rlen = min(_receive_len, len-2)"]
+    ReadLen --> WriteLen["*(uint16_t*)data = rlen"]
+    WriteLen --> Copy["memcpy(data+2, _rx_buf, rlen)"]
+    Copy --> Unlock["xSemaphoreGive(_sem)"]
+    Unlock --> CheckLen{"rlen > 0?"}
+    CheckLen -->|Yes| Success["Return OK"]
+    CheckLen -->|No| Error2["Return UNKNOWN_ERROR"]
+```
+
+**Output format:** Same as v1 - first 2 bytes contain length, followed by RMT symbols.
+
+**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:1-421]()
+
+---
+
+## Configuration Structure
+
+The `gpio::adapter_config_t` structure defines all GPIO and RMT settings.
+
+### adapter_config_t Structure
+
+```mermaid
+classDiagram
+    class adapter_config_t {
+        +Mode mode
+        +tx_config_t tx
+        +rx_config_t rx
+    }
+    
+    class tx_config_t {
+        +uint32_t tick_ns
+        +uint8_t mem_blocks
+        +bool loop_enabled
+        +uint32_t loop_count
+        +bool idle_output_enabled
+        +bool idle_level_high
+        +bool with_dma
+        +bool invert_signal
+    }
+    
+    class rx_config_t {
+        +uint32_t tick_ns
+        +uint8_t mem_blocks
+        +uint16_t ring_buffer_size
+        +bool filter_enabled
+        +uint16_t filter_ticks_threshold
+        +uint32_t idle_ticks_threshold
+        +bool with_dma
+        +bool invert_signal
+    }
+    
+    adapter_config_t *-- tx_config_t
+    adapter_config_t *-- rx_config_t
+```
+
+### Field Reference Table
+
+#### TX Configuration Fields
+
+| Field | Type | RMT v1 | RMT v2 | Description |
+|-------|------|--------|--------|-------------|
+| `tick_ns` | `uint32_t` | → `clk_div` | → `resolution_hz` | Time per tick in nanoseconds |
+| `mem_blocks` | `uint8_t` | `mem_block_num` | → `mem_block_symbols` | Memory allocation (1-8) |
+| `loop_enabled` | `bool` | `tx_config.loop_en` | `flags.io_loop_back` | Enable continuous transmission |
+| `loop_count` | `uint32_t` | N/A | `transmit_config.loop_count` | Loop iterations (v2 only) |
+| `idle_output_enabled` | `bool` | `tx_config.idle_output_en` | `transmit_config.flags.eot_level` | Drive idle level |
+| `idle_level_high` | `bool` | `tx_config.idle_level` | `transmit_config.flags.eot_level` | Idle level state |
+| `with_dma` | `bool` | N/A | `flags.with_dma` | Use DMA transfers (v2 only) |
+| `invert_signal` | `bool` | `gpio_matrix_out()` | `flags.invert_out` | Invert output signal |
+
+#### RX Configuration Fields
+
+| Field | Type | RMT v1 | RMT v2 | Description |
+|-------|------|--------|--------|-------------|
+| `tick_ns` | `uint32_t` | → `clk_div` | → `resolution_hz` | Time per tick in nanoseconds |
+| `mem_blocks` | `uint8_t` | `mem_block_num` | → `mem_block_symbols` | Memory allocation (1-8) |
+| `ring_buffer_size` | `uint16_t` | `rmt_driver_install()` param | `heap_caps_malloc()` size | Buffer size in bytes |
+| `filter_enabled` | `bool` | `rx_config.filter_en` | `signal_range_min_ns > 0` | Enable glitch filter |
+| `filter_ticks_threshold` | `uint16_t` | `rx_config.filter_ticks_thresh` | → `signal_range_min_ns` | Minimum pulse width |
+| `idle_ticks_threshold` | `uint32_t` | `rx_config.idle_threshold` | → `signal_range_max_ns` | Idle detection threshold |
+| `with_dma` | `bool` | N/A | `flags.with_dma` | Use DMA transfers (v2 only) |
+| `invert_signal` | `bool` | `gpio_matrix_in()` | `flags.invert_in` | Invert input signal |
+
+**Default Configuration:** Components using GPIO typically provide default configurations in their `component_config_t` structures. See individual unit implementations for examples.
+
+**Sources:** [src/m5_unit_component/types.hpp]() (structure definition not shown in provided files but referenced extensively)
+
+---
+
+## RMT Version Comparison Summary
+
+### Feature Comparison Table
+
+| Aspect | RMT v1 (ESP-IDF 4.x) | RMT v2 (ESP-IDF 5.x+) |
+|--------|----------------------|-----------------------|
+| **ESP-IDF Version** | < 5.0.0 | >= 5.0.0 |
+| **Header Files** | `<driver/rmt.h>` | `<driver/rmt_tx.h>`, `<driver/rmt_rx.h>`, `<driver/rmt_encoder.h>` |
+| **Channel Management** | Manual bitmap `using_rmt_channel_bits` | Automatic via opaque handles |
+| **Resource Handles** | Integer channel IDs | `rmt_channel_handle_t`, `rmt_encoder_handle_t` |
+| **Configuration** | Single `rmt_config_t` struct | Separate `rmt_tx_channel_config_t` / `rmt_rx_channel_config_t` |
+| **Clock Configuration** | `clk_div` (1-255) | `resolution_hz` calculated from desired tick time |
+| **Memory Allocation** | `mem_block_num` (1-8 blocks) | `mem_block_symbols` (multiples of `SOC_RMT_MEM_WORDS_PER_CHANNEL`) |
+| **DMA Support** | Not available | `flags.with_dma` in channel config |
+| **TX API** | `rmt_write_items()` + `rmt_wait_tx_done()` | `rmt_transmit()` + encoder + `rmt_tx_wait_all_done()` |
+| **RX API** | Ring buffer polling with `xRingbufferReceive()` | ISR callback + FreeRTOS task + semaphore |
+| **Signal Inversion** | Manual `gpio_matrix_out()`/`gpio_matrix_in()` | Built-in `flags.invert_out` / `flags.invert_in` |
+| **Initialization** | `rmt_config()` + `rmt_driver_install()` + `rmt_rx_start()` | `rmt_new_*_channel()` + `rmt_enable()` + `rmt_receive()` |
+| **Cleanup** | `rmt_*_stop()` + `rmt_driver_uninstall()` | `rmt_disable()` + `rmt_del_channel()` |
+| **Concurrency** | Ring buffer provides basic thread safety | Explicit semaphore protection required |
+| **Encoder System** | Not required | Mandatory (library uses `copy_encoder`) |
+
+### Code Structure Comparison
 
 ```mermaid
 graph TB
-    subgraph "RX Reception Flow"
-        ISR["callbackReceive()<br/>ISR callback<br/>adapter_gpio_v2.cpp:395-404"]
-        Queue["_receive_queue<br/>FreeRTOS queue<br/>Static member"]
-        Task["receive_loop_task()<br/>FreeRTOS task<br/>PRO_CPU_NUM"]
-        Loop["receive_loop()<br/>Re-arm rmt_receive()"]
+    subgraph "RMT v1 Architecture"
+        V1Begin["GPIOImplV1::begin()"] --> V1Bitmap["Check using_rmt_channel_bits"]
+        V1Bitmap --> V1Config["rmt_config(&cfg)"]
+        V1Config --> V1Install["rmt_driver_install()"]
+        V1Install --> V1Start["rmt_rx_start() if RX"]
+        
+        V1Write["writeWithTransaction()"] --> V1WriteFn["rmt_write_items()"]
+        V1WriteFn --> V1Wait["rmt_wait_tx_done() if blocking"]
+        
+        V1Read["readWithTransaction()"] --> V1Ring["xRingbufferReceive()"]
+        V1Ring --> V1Return["vRingbufferReturnItem()"]
     end
     
-    subgraph "Data Protection"
-        Sem["SemaphoreHandle_t _sem<br/>Mutex for buffer access"]
-        Buffer["_rx_buf<br/>DMA-capable buffer<br/>_receive_len<br/>volatile uint16_t"]
+    subgraph "RMT v2 Architecture"
+        V2Begin["GPIOImplV2::begin()"] --> V2Task["createReceiveTask()"]
+        V2Task --> V2NewCh["rmt_new_*_channel()"]
+        V2NewCh --> V2Enable["rmt_enable()"]
+        V2Enable --> V2Receive["rmt_receive() if RX"]
+        
+        V2Write["writeWithTransaction()"] --> V2Trans["rmt_transmit(copy_encoder)"]
+        V2Trans --> V2WaitTx["rmt_tx_wait_all_done() if blocking"]
+        
+        V2Read["readWithTransaction()"] --> V2Sem["xSemaphoreTake()"]
+        V2Sem --> V2Copy["memcpy from _rx_buf"]
+        V2Copy --> V2Give["xSemaphoreGive()"]
+        
+        V2ISR["callbackReceive() ISR"] --> V2Queue["xQueueSendFromISR()"]
+        V2Queue --> V2TaskLoop["receive_loop_task()"]
+        V2TaskLoop --> V2Rearm["rmt_receive() re-arm"]
     end
-    
-    ISR -->|xQueueSendFromISR| Queue
-    Queue -->|xQueueReceive| Task
-    Task --> Loop
-    Loop -->|Take| Sem
-    Loop --> Buffer
-    Loop -->|Give| Sem
-    Loop -->|rmt_receive| ISR
 ```
 
-1. `callbackReceive()` ISR is triggered when RX completes
-2. ISR posts to `_receive_queue` with received length
-3. Static task `receive_loop_task()` wakes up
-4. Takes semaphore, updates `_receive_len`, re-arms `rmt_receive()`
-5. `readWithTransaction()` reads from buffer under semaphore protection
+**Migration considerations:**
+- v2 requires more initial setup (encoder, task creation)
+- v2 provides better resource management (automatic cleanup)
+- v2 enables higher throughput via DMA
+- v2 has lower latency RX via interrupts vs polling
+- Both versions expose the same public API via `AdapterGPIO`
 
-**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:353-404](), [src/m5_unit_component/adapter_gpio_v2.cpp:377-393]()
+**Sources:** [src/m5_unit_component/adapter_gpio_v1.cpp:1-310](), [src/m5_unit_component/adapter_gpio_v2.cpp:1-421]()
 
-### TX/RX Operations
-
-**Transmit** ([src/m5_unit_component/adapter_gpio_v2.cpp:300-321]()):
-- Uses `rmt_transmit()` with copy encoder
-- Data is `rmt_symbol_word_t` array
-- Optionally calls `rmt_tx_wait_all_done()` if `waitMs` is specified
-
-**Receive** ([src/m5_unit_component/adapter_gpio_v2.cpp:323-351]()):
-- Takes semaphore to protect buffer access
-- Copies `_receive_len` bytes from `_rx_buf` to user buffer
-- Returns received length in first 2 bytes, followed by `rmt_symbol_word_t` data
-
-**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:300-351]()
-
-## Device Compatibility
-
-The following table summarizes RMT version compatibility across M5Stack devices (from [src/m5_unit_component/adapter_gpio_v2.cpp:422-443]()):
-
-| Device | RMT v1 | RMT v2 |
-|--------|--------|--------|
-| Core | OK | OK |
-| Core2 | OK | OK |
-| CoreS3 | OK | OK |
-| Dial | OK | OK |
-| AtomS3 | OK | OK |
-| AtomS3R | OK | OK |
-| StickCPlus | OK | OK |
-| StickCPlus2 | OK | OK |
-| StampS3 | OK | OK |
-| NanoC6 | — | OK |
-| DinMeter | OK | OK |
-| CoreINK | OK | OK |
-| Paper | OK | OK |
-| Fire | OK | OK |
-| AtomMatrix | OK | OK |
-
-NanoC6 only supports RMT v2 as it uses ESP32-C6 with ESP-IDF 5.x.
-
-**Sources:** [src/m5_unit_component/adapter_gpio_v2.cpp:422-446]()
+---
 
 ## Usage Example
 
-Typical usage pattern for GPIO adapter with RMT:
+Components using GPIO/RMT typically:
+1. Instantiate `AdapterGPIO` with pin numbers
+2. Configure mode and parameters via `adapter_config_t`
+3. Call `begin()` to initialize hardware
+4. Use transaction methods for RMT communication
+5. Use digital/analog methods for GPIO operations
 
-```cpp
-// Create adapter with RX and TX pins
-AdapterGPIO adapter(rx_pin, tx_pin);
+Example flow for a hypothetical RF433 transmitter:
 
-// Configure for RMT TX
-gpio::adapter_config_t cfg{};
-cfg.mode = gpio::Mode::RmtTX;
-cfg.tx.tick_ns = 1000;  // 1 microsecond ticks
-cfg.tx.mem_blocks = 1;
-cfg.tx.idle_output_enabled = true;
-cfg.tx.idle_level_high = false;
-
-// Initialize
-adapter.begin(cfg);
-
-// Transmit RMT items
-gpio::m5_rmt_item_t items[10];
-// ... populate items ...
-adapter.writeWithTransaction((uint8_t*)items, sizeof(items), 100);
+```mermaid
+sequenceDiagram
+    participant Unit as UnitRF433TX
+    participant Adapter as AdapterGPIO
+    participant Impl as GPIOImpl (v1 or v2)
+    participant HW as ESP-IDF RMT Driver
+    
+    Unit->>Adapter: new AdapterGPIO(-1, tx_pin)
+    Note over Adapter,Impl: Constructor creates GPIOImplV1 or GPIOImplV2
+    
+    Unit->>Unit: Setup adapter_config_t<br/>mode=RmtTX, tick_ns=1000
+    Unit->>Adapter: begin(config)
+    Adapter->>Impl: begin(config)
+    Impl->>HW: Initialize TX channel
+    HW-->>Impl: Channel ready
+    Impl-->>Adapter: true
+    Adapter-->>Unit: true
+    
+    Unit->>Unit: Encode RF data into rmt_item32_t[]
+    Unit->>Adapter: writeWithTransaction(items, len, 100ms)
+    Adapter->>Impl: writeWithTransaction(items, len, 100ms)
+    Impl->>HW: rmt_write_items() or rmt_transmit()
+    HW->>HW: Transmit pulses
+    HW-->>Impl: Transmission complete
+    Impl-->>Adapter: OK
+    Adapter-->>Unit: OK
 ```
 
-**Sources:** [src/m5_unit_component/adapter_gpio.hpp:154-157](), [src/m5_unit_component/types.hpp:80-110]()
+For concrete implementations, see specific unit classes like `UnitRF433TX` or `UnitRF433R` which use this adapter.
+
+**Sources:** All files in this document

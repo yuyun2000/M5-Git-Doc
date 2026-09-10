@@ -12,286 +12,297 @@ The following files were used as context for generating this wiki page:
 - [library.json](library.json)
 - [library.properties](library.properties)
 - [platformio.ini](platformio.ini)
+- [src/M5UnitComponent.cpp](src/M5UnitComponent.cpp)
+- [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
+- [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
+- [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
+- [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
+- [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
+- [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
 
 
-This document introduces M5UnitUnified, a library for unified management of M5Stack sensor and peripheral units. It covers the library's purpose, core architecture, and key features. For installation instructions, see [Getting Started](#2). For detailed architecture patterns, see [Core Architecture](#3). For specific communication protocol details, see [Communication Protocols](#4).
+M5UnitUnified is a library for unified handling of various M5Stack unit products. It provides a consistent API and communication abstraction layer that enables applications to interact with 40+ different M5Stack sensor and I/O modules through a common interface, regardless of their underlying communication protocol.
 
-## Purpose and Scope
+**Scope**: This page introduces the library's purpose, architecture, and core abstractions. For detailed information about specific subsystems, see [Library Architecture](#1.1) and [Supported Unit Types](#1.2). For installation and usage instructions, see [Getting Started](#2).
 
-M5UnitUnified provides a unified interface for managing diverse M5Stack peripheral units across different communication protocols. The library addresses three fundamental challenges in the M5Stack ecosystem:
+**Sources**: [library.json:1-31](), [library.properties:1-12](), [README.md:1-25]()
 
-- **API Fragmentation**: Each unit library historically used different API designs and naming conventions
-- **Communication Inconsistency**: Units required different initialization patterns and communication abstractions
-- **License Heterogeneity**: External libraries used mixed licensing schemes
+## Library Goals
 
-M5UnitUnified standardizes these aspects through a component-based architecture with protocol-agnostic adapters, enabling applications to handle multiple units through a consistent interface. All code is released under the MIT license.
+M5UnitUnified addresses three fundamental challenges when working with M5Stack units:
 
-**Sources:** [README.md:1-26](), [library.json:1-31](), [library.properties:1-11]()
+### Unified APIs
+Each M5Stack unit's standalone library implements its own API design. M5UnitUnified standardizes the basic lifecycle and data access patterns through the `m5::unit::Component` base class, enabling all units to be handled uniformly with methods like `begin()`, `update()`, and `updated()`.
 
-## System Architecture
+### Unified Connections
+Individual unit libraries require different communication setup procedures and assumptions. M5UnitUnified abstracts I2C (`TwoWire`), GPIO, UART (`HardwareSerial`), and SPI communication through a common `m5::unit::Adapter` interface, with planned integration with M5HAL (Hardware Abstraction Layer) for future hardware abstraction.
 
-The library implements a three-layer architecture consisting of management, component, and adapter layers:
+### Unified Licensing
+External libraries for individual units use mixed licenses. M5UnitUnified and all related unit libraries are distributed under the MIT license.
+
+**Sources**: [README.md:11-23](), [src/M5UnitComponent.hpp:1-10]()
+
+## Core Architecture
+
+The library implements a layered architecture with four primary layers:
 
 ```mermaid
 graph TB
     subgraph "Application Layer"
-        APP["Application Code"]
-        M5U["M5Unified"]
+        APP["Application Code<br/>setup() / loop()"]
     end
     
     subgraph "Management Layer"
-        UU["UnitUnified Manager<br/>class: m5::unit::UnitUnified"]
+        UNIFIED["m5::unit::UnitUnified<br/>Component Registration<br/>Lifecycle Management<br/>Centralized Updates"]
     end
     
     subgraph "Component Layer"
-        CB["Component Base Class<br/>class: m5::unit::Component"]
-        UC1["UnitCO2<br/>(M5Unit-ENV)"]
-        UC2["UnitVmeter<br/>(M5Unit-METER)"]
-        UC3["UnitHEART<br/>(M5Unit-HEART)"]
-        UC4["40+ Unit Types<br/>Across 16 Categories"]
+        COMPONENT["m5::unit::Component<br/>Base Class<br/>Lifecycle: begin() update()<br/>Parent-Child Hierarchy<br/>Periodic Measurement"]
+        
+        UNITS["Concrete Unit Implementations<br/>UnitCO2, UnitHEART, UnitSCD40<br/>UnitPaHub, UnitENV3, etc.<br/>40+ Units"]
     end
     
     subgraph "Adapter Layer"
-        AB["Adapter Base<br/>class: m5::unit::Adapter"]
-        AI2C["AdapterI2C<br/>adapter_i2c.hpp"]
-        AGPIO["AdapterGPIO<br/>adapter_gpio.hpp"]
-        AUART["AdapterUART<br/>adapter_uart.hpp"]
+        ADAPTER["m5::unit::Adapter<br/>Abstract Interface<br/>Pimpl Pattern"]
+        
+        I2C["AdapterI2C<br/>WireImpl<br/>BusImpl"]
+        GPIO["AdapterGPIO<br/>RMT v1/v2"]
+        UART["AdapterUART<br/>HardwareSerial"]
+        SPI["AdapterSPI<br/>SPIClass"]
     end
     
-    subgraph "Platform Layer"
-        M5HAL["M5HAL Bus API"]
-        WIRE["Arduino TwoWire"]
-        GPIO["ESP-IDF GPIO/RMT"]
-        SERIAL["HardwareSerial"]
+    subgraph "Hardware Layer"
+        HW["Arduino Libraries<br/>TwoWire, HardwareSerial, SPIClass<br/>M5HAL Bus<br/>ESP-IDF RMT/GPIO"]
     end
     
-    APP --> M5U
-    APP --> UU
-    UU --> CB
-    CB --> UC1
-    CB --> UC2
-    CB --> UC3
-    CB --> UC4
-    
-    UC1 --> AB
-    UC2 --> AB
-    UC3 --> AB
-    UC4 --> AB
-    
-    AB --> AI2C
-    AB --> AGPIO
-    AB --> AUART
-    
-    AI2C --> M5HAL
-    AI2C --> WIRE
-    AGPIO --> GPIO
-    AUART --> SERIAL
+    APP --> UNIFIED
+    UNIFIED --> COMPONENT
+    COMPONENT --> UNITS
+    COMPONENT --> ADAPTER
+    ADAPTER --> I2C
+    ADAPTER --> GPIO
+    ADAPTER --> UART
+    ADAPTER --> SPI
+    I2C --> HW
+    GPIO --> HW
+    UART --> HW
+    SPI --> HW
 ```
 
-**Sources:** [README.md:11-26](), [platformio.ini:1-28](), [src/m5_unit_component/adapter_i2c.hpp:1-247]()
+**Diagram: Four-Layer Architecture**
 
-## Key Features
+**Sources**: [src/M5UnitComponent.hpp:33-589](), [src/M5UnitUnified.hpp:44-130](), [src/m5_unit_component/adapter_base.hpp:21-253]()
 
-### Unified Lifecycle Management
+### Component System
 
-The `m5::unit::UnitUnified` manager class orchestrates the complete lifecycle of registered units:
-
-| Phase | Method | Description |
-|-------|--------|-------------|
-| Registration | `add(Component&, ...)` | Attach unit components to the manager with their communication adapters |
-| Initialization | `begin()` | Initialize all registered units and verify communication |
-| Update | `update()` | Poll all units for new measurements based on their update intervals |
-| Debugging | `dump()`, `dumpFormat()` | Output diagnostic information about registered units |
-
-The manager automatically handles update orchestration, allowing applications to call a single `Units.update()` instead of managing individual unit polling loops.
-
-**Sources:** [README.md:49-83]()
-
-### Component-Based Unit Abstraction
-
-All unit classes inherit from `m5::unit::Component`, providing standardized interfaces:
-
-- **Lifecycle Methods**: `begin()`, `update()`, `updated()`
-- **Identification**: Static `uid()`, `name()`, `attr()` members for unit metadata
-- **Configuration**: `component_config()` for runtime behavior control
-- **Communication**: Protocol-agnostic adapter access via `adapter()`
-
-This inheritance enables polymorphic handling of diverse sensor types through a common base interface.
-
-**Sources:** [README.md:14-21]()
-
-### Protocol-Agnostic Adapters
-
-The adapter pattern abstracts communication protocols through implementation classes:
+The `m5::unit::Component` class serves as the base for all unit implementations. It defines the common lifecycle and provides infrastructure for parent-child relationships, periodic measurements, and adapter management.
 
 ```mermaid
-graph TB
-    subgraph "Adapter Hierarchy"
-        BASE["Adapter<br/>adapter_base.hpp"]
-        I2C["AdapterI2C"]
-        GPIO["AdapterGPIO"]
-        UART["AdapterUART"]
+classDiagram
+    class Component {
+        <<abstract>>
+        +component_config_t component_config()
+        +bool begin()
+        +void update(bool force)
+        +const char* deviceName()
+        +types::uid_t identifier()
+        +types::attr_t attribute()
+        +bool updated()
+        +bool assign(TwoWire&)
+        +bool assign(int8_t rx, int8_t tx)
+        +bool assign(HardwareSerial&)
+        +bool assign(SPIClass&, SPISettings&)
+        +bool add(Component&, int16_t channel)
+        -UnitUnified* _manager
+        -shared_ptr~Adapter~ _adapter
+        -Component* _parent
+        -Component* _child
+    }
+    
+    class UnitUnified {
+        +bool add(Component&, TwoWire&)
+        +bool add(Component&, int8_t rx, int8_t tx)
+        +bool add(Component&, HardwareSerial&)
+        +bool add(Component&, SPIClass&, SPISettings&)
+        +bool begin()
+        +void update(bool force)
+        -vector~Component*~ _units
+    }
+    
+    class UnitCO2 {
+        +uint16_t co2()
+        +float temperature()
+        +float humidity()
+    }
+    
+    class UnitPaHub {
+        +selectChannel(uint8_t ch)
+    }
+    
+    class PeriodicMeasurementAdapter~T~ {
+        <<CRTP interface>>
+        +bool startPeriodicMeasurement()
+        +bool stopPeriodicMeasurement()
+        +size_t available()
+        +T oldest()
+        +T latest()
+    }
+    
+    Component <|-- UnitCO2
+    Component <|-- UnitPaHub
+    Component <|-- PeriodicMeasurementAdapter
+    UnitUnified --> Component : manages
+    Component --> Component : parent-child
+```
+
+**Diagram: Component Class Hierarchy**
+
+Key members:
+- `_adapter`: `std::shared_ptr<Adapter>` enabling adapter sharing in hub scenarios
+- `_manager`: Pointer to `UnitUnified` manager if registered
+- `_parent`, `_child`, `_next`, `_prev`: Linked list for parent-child topology
+- `_updated`: Boolean flag indicating new measurement data availability
+- `_periodic`: Boolean indicating periodic measurement mode
+
+**Sources**: [src/M5UnitComponent.hpp:36-589](), [src/M5UnitUnified.hpp:44-130]()
+
+### Adapter Pattern
+
+The adapter pattern decouples components from hardware communication details through the `m5::unit::Adapter` base class and protocol-specific implementations.
+
+```mermaid
+graph LR
+    subgraph "Adapter Abstraction"
+        ADAPTER["Adapter<br/>Type enum<br/>Impl* _impl (Pimpl)"]
     end
     
     subgraph "I2C Implementations"
-        I2CBASE["I2CImpl<br/>abstract base"]
-        WIRE["WireImpl<br/>Arduino TwoWire"]
-        BUS["BusImpl<br/>M5HAL Bus"]
+        I2C_ADAPTER["AdapterI2C"]
+        WIRE["WireImpl<br/>TwoWire*<br/>address, clock"]
+        BUS["BusImpl<br/>m5::hal::bus::Bus*<br/>I2CMasterAccessConfig"]
     end
     
-    subgraph "GPIO Implementations"
-        GPIOBASE["GPIOImpl<br/>abstract base"]
-        GPIOV1["GPIOImplV1<br/>RMT Legacy API"]
-        GPIOV2["GPIOImplV2<br/>RMT New API"]
+    subgraph "Other Protocol Implementations"
+        GPIO_ADAPTER["AdapterGPIO<br/>GPIOImpl<br/>RMT v1 or v2<br/>rx_pin, tx_pin"]
+        UART_ADAPTER["AdapterUART<br/>UARTImpl<br/>HardwareSerial*"]
+        SPI_ADAPTER["AdapterSPI<br/>SPIClassImpl<br/>SPIClass*, SPISettings<br/>cs_pin"]
     end
     
-    subgraph "UART Implementation"
-        SERIALIMPL["SerialImpl<br/>HardwareSerial"]
-    end
+    ADAPTER --> I2C_ADAPTER
+    ADAPTER --> GPIO_ADAPTER
+    ADAPTER --> UART_ADAPTER
+    ADAPTER --> SPI_ADAPTER
     
-    BASE --> I2C
-    BASE --> GPIO
-    BASE --> UART
-    
-    I2C --> I2CBASE
-    I2CBASE --> WIRE
-    I2CBASE --> BUS
-    
-    GPIO --> GPIOBASE
-    GPIOBASE --> GPIOV1
-    GPIOBASE --> GPIOV2
-    
-    UART --> SERIALIMPL
+    I2C_ADAPTER --> WIRE
+    I2C_ADAPTER --> BUS
 ```
 
-This design enables runtime selection between Arduino and M5HAL backends, and automatic version detection for ESP-IDF peripheral APIs (e.g., RMT v1 vs v2).
+**Diagram: Adapter Pattern Implementation**
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:22-247](), [README.md:188-192]()
+The Pimpl (Pointer to Implementation) idiom is used via `std::unique_ptr<Impl> _impl` to separate interface from implementation. Each adapter type provides:
 
-## Communication Protocol Support
+- **AdapterI2C**: Dual backend support for `TwoWire` (Arduino) via `WireImpl` and `m5::hal::bus::Bus` (M5HAL) via `BusImpl`
+- **AdapterGPIO**: ESP-IDF RMT driver support with conditional compilation for RMT v1 and v2 APIs
+- **AdapterUART**: `HardwareSerial` wrapper
+- **AdapterSPI**: `SPIClass` wrapper with transaction management
 
-M5UnitUnified supports three communication protocols with dual implementation paths where applicable:
+**Sources**: [src/m5_unit_component/adapter_base.hpp:24-253](), [src/m5_unit_component/adapter_i2c.hpp:25-247](), [src/m5_unit_component/adapter.hpp:1-26]()
 
-| Protocol | Adapter Class | Implementations | Primary Use Cases |
-|----------|--------------|-----------------|-------------------|
-| I2C | `AdapterI2C` | `WireImpl` (Arduino TwoWire)<br/>`BusImpl` (M5HAL Bus) | Environmental sensors, displays, IMUs, ADCs |
-| GPIO | `AdapterGPIO` | `GPIOImplV1` (RMT Legacy)<br/>`GPIOImplV2` (RMT New) | Digital I/O, PWM, pulse timing sensors |
-| UART | `AdapterUART` | `SerialImpl` (HardwareSerial) | Fingerprint readers, GPS modules, serial devices |
+## Integration Patterns
 
-The I2C adapter supports both 7-bit addressing and clock configuration. GPIO adapters automatically select the appropriate RMT API version based on ESP-IDF version at compile time. See [Communication Protocols](#4) for implementation details.
+M5UnitUnified supports three distinct integration patterns:
 
-**Sources:** [README.md:188-192](), [src/m5_unit_component/adapter_i2c.hpp:100-171]()
+| Pattern | Manager | Update Mode | Use Case |
+|---------|---------|-------------|----------|
+| Simple | `UnitUnified` | Centralized `Units.update()` | Standard applications with multiple units |
+| Component-Only | None | Manual `unit.update()` | Single unit, direct control |
+| Self-Update | `UnitUnified` | Async via `component_config.self_update` | Real-time applications requiring non-blocking updates |
 
-## Supported Unit Categories
+**Sources**: [README.md:46-214](), [src/M5UnitComponent.hpp:43-52]()
 
-The library provides unified interfaces for 40+ individual unit types across 16 categories:
+## Parent-Child Hierarchies
 
-- **Environmental**: SCD40, SHT30, BME688, DLight, TVOC (M5Unit-ENV)
-- **Measurement**: ADS1115, Vmeter, Ammeter, KMeter (M5Unit-METER)
-- **Hub**: PaHub2 for I2C multiplexing (M5Unit-HUB)
-- **Biometric**: MAX30100, MAX30102 heart rate/SpO2 (M5Unit-HEART)
-- **Gesture Recognition**: PAJ7620U2 (M5Unit-GESTURE)
-- **Distance/ToF**: VL53L0X, VL53L1X (M5Unit-TOF)
-- **Additional Categories**: WEIGHT, COLOR, THERMO, RFID, KEYBOARD, FINGER, TUBE, and more
-
-Each unit category is distributed as a separate library (e.g., `M5Unit-ENV`, `M5Unit-METER`) with dependencies automatically resolved through library managers.
-
-**Sources:** [README.md:194](), [platformio.ini:13-16](), [platformio.ini:160-340]()
-
-## Platform and Framework Support
-
-### Target Platforms
-
-- **Framework**: Arduino
-- **Platform**: ESP32 (espressif32)
-- **ESP-IDF**: Versions 5.x and 6.x with conditional compilation for peripheral API changes
-
-### Supported M5Stack Devices
-
-The library supports 14 M5Stack device families through PlatformIO build configurations:
-
-| Device Family | Board Configurations | Notes |
-|--------------|---------------------|-------|
-| M5Stack Core | Core, Core2, CoreS3 | Full-featured development boards |
-| M5Atom | AtomMatrix, AtomS3, AtomS3R | Compact form factor |
-| M5StickC | StickCPlus, StickCPlus2 | Portable stick format |
-| Specialized | Fire, Dial, Paper, CoreInk, StampS3, NanoC6 | Domain-specific devices |
-
-Custom board definitions for AtomS3R and NanoC6 are provided in `boards/*.json` files. The NanoC6 requires ESP32-C6 platform packages.
-
-**Sources:** [platformio.ini:30-110](), [library.properties:9](), [README.md:183-186]()
-
-## Dependency Stack
+Components support daisy-chaining through parent-child relationships, enabling hub units like `UnitPaHub` to multiplex multiple child units. Children share their parent's adapter via `std::shared_ptr`, and channel selection propagates up the parent chain before I2C transactions.
 
 ```mermaid
-graph TB
-    APP["Application Code"]
-    UU["M5UnitUnified<br/>library.json"]
-    UNIT_LIBS["Unit Libraries<br/>M5Unit-ENV, M5Unit-METER, etc."]
-    M5UNIFIED["M5Unified<br/>Device abstraction & pin mapping"]
-    M5UTILITY["M5Utility<br/>Common utility functions"]
-    M5HAL["M5HAL<br/>Hardware abstraction layer"]
-    ARDUINO["Arduino Framework"]
-    ESPIDF["ESP-IDF<br/>FreeRTOS, peripherals"]
+graph TD
+    HUB["UnitPaHub<br/>_adapter: shared_ptr&lt;AdapterI2C&gt;<br/>max_children: 8"]
     
-    APP --> UNIT_LIBS
-    APP --> M5UNIFIED
-    UNIT_LIBS --> UU
-    UU --> M5UTILITY
-    UU --> M5HAL
-    M5UNIFIED --> M5HAL
-    M5HAL --> ARDUINO
-    ARDUINO --> ESPIDF
+    CHILD1["UnitVmeter<br/>_channel: 0<br/>_parent: &UnitPaHub<br/>_adapter: shared from parent"]
+    
+    CHILD2["UnitENV3<br/>_channel: 2<br/>_parent: &UnitPaHub<br/>_adapter: shared from parent"]
+    
+    HUB --> CHILD1
+    HUB --> CHILD2
+    
+    CHILD1 -.shares.-> HUB
+    CHILD2 -.shares.-> HUB
 ```
 
-Dependencies are declared in [library.json:13-16]() and automatically resolved by Arduino Library Manager or PlatformIO. The library requires:
+**Diagram: Parent-Child Adapter Sharing**
 
-- `M5Utility`: Common helper functions and macros
-- `M5HAL`: Hardware abstraction for I2C bus operations
-- `M5Unified`: Device detection and pin configuration (application-level dependency)
+**Sources**: [src/M5UnitComponent.hpp:238-270](), [src/M5UnitComponent.cpp:67-134]()
 
-**Sources:** [library.json:13-16](), [platformio.ini:13-15]()
+## Platform Support
 
-## Development Status
+**Framework**: Arduino (ESP-IDF support planned via M5HAL)
 
-**Current Version**: 0.2.0 (Alpha Release)
+**Platform**: ESP32 (espressif32 @ 6.8.1)
 
-The library is in active alpha development with the following characteristics:
+**Supported Boards** (14 total):
+- Core series: M5Stack Grey, Core2, CoreS3
+- Compact: Fire, StampS3, Dial
+- Atom series: AtomMatrix, AtomS3, AtomS3R
+- IoT/Wearable: NanoC6 (ESP32-C6), StickCPlus, StickCPlus2
+- E-Paper: Paper, CoreInk
 
-- **API Stability**: Core interfaces are established but may undergo breaking changes
-- **Unit Coverage**: 40+ unit types implemented with ongoing additions
-- **Testing**: GoogleTest framework with embedded hardware validation
-- **Documentation**: Doxygen-generated API reference published at https://m5stack.github.io/M5UnitUnified/
+**Dependencies**:
+- `M5Utility` (>= 0.0.9): Common utilities
+- `M5HAL`: Hardware abstraction layer
+- `M5Unified`: Device initialization and pin mapping
 
-Users should anticipate potential API changes and report issues or feature requests through the GitHub repository. See [Contributing](#8.3) for participation guidelines.
+**Sources**: [platformio.ini:1-353](), [library.json:13-23]()
 
-**Sources:** [library.json:17](), [README.md:8-9](), [README.md:200-217]()
+## Key Classes and Namespaces
 
-## Usage Patterns
+All library components reside within the `m5::unit` namespace:
 
-M5UnitUnified supports three operational patterns:
+| Class | File | Purpose |
+|-------|------|---------|
+| `m5::unit::Component` | [src/M5UnitComponent.hpp:36-589]() | Base class for all units |
+| `m5::unit::UnitUnified` | [src/M5UnitUnified.hpp:48-130]() | Manager for component registration and lifecycle |
+| `m5::unit::Adapter` | [src/m5_unit_component/adapter_base.hpp:25-237]() | Abstract adapter interface |
+| `m5::unit::AdapterI2C` | [src/m5_unit_component/adapter_i2c.hpp:25-247]() | I2C communication adapter |
+| `m5::unit::AdapterGPIO` | [src/m5_unit_component/adapter_gpio_v1.hpp:28-31]() | GPIO/RMT communication adapter |
+| `m5::unit::AdapterUART` | [src/m5_unit_component/adapter_uart.hpp]() | UART communication adapter |
+| `m5::unit::AdapterSPI` | [src/m5_unit_component/adapter_spi.hpp:26-115]() | SPI communication adapter |
+| `m5::unit::PeriodicMeasurementAdapter` | [src/M5UnitComponent.hpp:607-687]() | CRTP interface for periodic measurements |
 
-1. **Standard Pattern**: Units managed by `UnitUnified` with automatic update orchestration (see [Simple Pattern](#5.1))
-2. **Component-Only Pattern**: Direct component management without manager overhead (see [Component-Only Pattern](#5.2))
-3. **Self-Update Pattern**: Asynchronous updates via FreeRTOS tasks for high-frequency sensors (see [Self-Update Pattern](#5.3))
+**Sources**: [src/M5UnitComponent.hpp:27-28](), [src/M5UnitUnified.hpp:37-42]()
 
-For complete examples demonstrating these patterns with multiple units and hub configurations, see [Multiple Units Demo](#5.4).
+## Type Definitions
 
-**Sources:** [README.md:45-180]()
+Core types are defined in `m5::unit::types`:
 
-## Build Infrastructure
+- `types::uid_t` (uint32_t): Component unique identifier
+- `types::attr_t` (uint32_t): Component attribute bits (AccessI2C, AccessGPIO, AccessUART, AccessSPI)
+- `types::elapsed_time_t` (unsigned long): Elapsed time in milliseconds
+- `types::category_t` (enum): Component category for static dispatch
 
-The project uses PlatformIO with a hierarchical configuration generating 70+ build environments through combinatorial matrix expansion:
+**Sources**: [src/m5_unit_component/types.hpp:29-54]()
 
-- **Base Configuration**: `[env]` and `[m5base]` sections define global settings
-- **Device Configurations**: 14 board-specific sections inherit from `[m5base]`
-- **Build Options**: Release, log, debug, and map configurations
-- **Example Environments**: Cross-product of devices, examples, and build options
+## Library Version and Status
 
-This architecture enables comprehensive cross-device validation. See [Build System](#6) for configuration details.
+**Current Version**: 0.3.0 (Alpha)
 
-**Sources:** [platformio.ini:1-354]()
+The library is actively developed and considered alpha quality. The API may change in future releases. Production use should account for potential breaking changes.
+
+**Sources**: [library.json:17](), [library.properties:2]()

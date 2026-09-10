@@ -17,305 +17,490 @@ The following files were used as context for generating this wiki page:
 
 
 
-This document provides an overview of the development practices, quality assurance infrastructure, and contribution workflow for the M5UnitUnified library. It is intended for developers who wish to contribute code, report bugs, or understand the project's development standards.
+This document provides guidance for developers contributing to the M5UnitUnified library, including local development setup, code quality standards, and continuous integration workflows. It serves as an entry point for understanding the development process and maintaining code consistency.
 
-For detailed information on specific aspects:
-- **CI/CD Pipeline**: See [CI/CD Pipeline](#8.1) for workflow details, triggers, and automated checks
-- **Code Standards**: See [Code Standards](#8.2) for formatting rules and style guidelines
-- **Contributing**: See [Contributing](#8.3) for bug reporting, feature requests, and pull request process
+For detailed CI/CD pipeline documentation, see [CI/CD Pipeline](#8.1). For specific code formatting rules, see [Code Standards](#8.2). For contribution procedures and templates, see [Contributing](#8.3).
 
-## Overview
+---
 
-The M5UnitUnified project maintains code quality through automated workflows that enforce formatting standards, validate library compliance, and generate documentation. The development infrastructure includes three GitHub Actions workflows, a `.clang-format` configuration based on Google C++ Style Guide, and structured issue templates for bug reporting.
+## Development Workflow Overview
 
-All contributions undergo automated validation before merging. The system checks C/C++ code formatting across `src/`, `examples/`, and `test/` directories, validates Arduino library compliance at the "strict" level, and deploys API documentation on release events.
-
-## Development Workflow
-
-The following diagram illustrates the complete development and quality assurance process from code contribution to deployment:
-
-**Development Contribution and Validation Flow**
+The M5UnitUnified project follows a standard GitHub-based development workflow with automated quality checks enforced through GitHub Actions. All code contributions must pass formatting validation, Arduino library compliance checks, and build verification before merging.
 
 ```mermaid
-flowchart TD
-    DEV["Developer"]
-    FORK["Fork Repository"]
-    BRANCH["Create Feature Branch"]
-    CODE["Write Code"]
-    LOCAL_TEST["Local Testing<br/>(Optional)"]
+graph TD
+    Fork["Fork Repository<br/>github.com/m5stack/M5UnitUnified"]
+    Clone["Local Clone<br/>git clone"]
+    Branch["Create Branch<br/>git checkout -b feature/xxx"]
     
-    subgraph "Version Control"
-        COMMIT["git commit"]
-        PUSH["git push"]
-        PR["Create Pull Request"]
+    Dev["Local Development"]
+    Format["Format Code<br/>clang-format"]
+    Test["Test Locally<br/>pio test"]
+    Commit["Commit Changes<br/>git commit"]
+    
+    Push["Push Branch<br/>git push origin"]
+    PR["Create Pull Request"]
+    
+    subgraph "Automated CI Checks"
+        ClangCheck["clang-format-check.yml<br/>Validates Code Style"]
+        LintCheck["Arduino-Lint-Check.yml<br/>Library Compliance"]
+        BuildCheck["Build Verification<br/>45 Environments"]
     end
     
-    subgraph "Automated Quality Checks"
-        TRIGGER["GitHub Actions Trigger"]
-        
-        FORMAT["clang-format-check.yml<br/>Job: Formatting Check"]
-        LINT["Arduino-Lint-Check.yml<br/>Job: Lint Check"]
-        
-        FORMAT_PASS{{"Format<br/>Valid?"}}
-        LINT_PASS{{"Lint<br/>Valid?"}}
-    end
+    Review["Code Review<br/>Maintainer Approval"]
+    Merge["Merge to Main"]
     
-    subgraph "Review Process"
-        REVIEW["Manual Code Review"]
-        REVIEW_PASS{{"Approved?"}}
-        MERGE["Merge to main/master"]
-    end
+    Release["Release Event"]
+    Doxygen["doxygen-gh-pages.yml<br/>Deploy Documentation"]
     
-    subgraph "Release Process"
-        TAG["Create Release Tag"]
-        DOC["doxygen-gh-pages.yml<br/>Job: deploy"]
-        PAGES["GitHub Pages<br/>gh-pages branch"]
-    end
+    Fork --> Clone
+    Clone --> Branch
+    Branch --> Dev
     
-    DEV --> FORK
-    FORK --> BRANCH
-    BRANCH --> CODE
-    CODE --> LOCAL_TEST
-    LOCAL_TEST --> COMMIT
-    COMMIT --> PUSH
-    PUSH --> PR
+    Dev --> Format
+    Format --> Test
+    Test --> Commit
+    Commit --> Dev
     
-    PR --> TRIGGER
-    TRIGGER --> FORMAT
-    TRIGGER --> LINT
+    Commit --> Push
+    Push --> PR
     
-    FORMAT --> FORMAT_PASS
-    LINT --> LINT_PASS
+    PR --> ClangCheck
+    PR --> LintCheck
+    PR --> BuildCheck
     
-    FORMAT_PASS -->|"Pass"| REVIEW
-    FORMAT_PASS -->|"Fail"| CODE
-    LINT_PASS -->|"Pass"| REVIEW
-    LINT_PASS -->|"Fail"| CODE
+    ClangCheck --> Review
+    LintCheck --> Review
+    BuildCheck --> Review
     
-    REVIEW --> REVIEW_PASS
-    REVIEW_PASS -->|"Approved"| MERGE
-    REVIEW_PASS -->|"Changes Requested"| CODE
+    Review --> Merge
+    Merge --> Release
+    Release --> Doxygen
     
-    MERGE --> TAG
-    TAG --> DOC
-    DOC --> PAGES
+    Review -.fails.-> Dev
 ```
 
-**Sources**: [.github/workflows/clang-format-check.yml](), [.github/workflows/Arduino-Lint-Check.yml](), [.github/workflows/doxygen-gh-pages.yml]()
+**CI Workflow Triggers**:
+- `clang-format-check.yml` triggers on push/PR when C/C++ files change
+- `Arduino-Lint-Check.yml` triggers on push/PR to master/main branches
+- `doxygen-gh-pages.yml` triggers on release events or manual dispatch
 
-## Quality Assurance Infrastructure
+Sources: [.github/workflows/clang-format-check.yml:1-70](), [.github/workflows/Arduino-Lint-Check.yml:1-28](), [.github/workflows/doxygen-gh-pages.yml:1-27]()
 
-The project employs three automated workflows that execute on specific triggers. Each workflow validates a different aspect of code quality:
+---
 
-| Workflow | File | Trigger Events | Purpose | Validation Scope |
-|----------|------|----------------|---------|------------------|
-| **clang-format Check** | `.github/workflows/clang-format-check.yml` | Push (non-tag), Pull Request, Manual | Code formatting consistency | `src/`, `pio_project/test/`, `examples/Basic/` |
-| **Arduino Lint Check** | `.github/workflows/Arduino-Lint-Check.yml` | Push to main/master, Pull Request, Manual | Arduino library compliance | Entire library structure |
-| **Doxygen Documentation** | `.github/workflows/doxygen-gh-pages.yml` | Release events, Manual | API documentation generation | `docs/Doxyfile` configuration |
+## Local Development Environment Setup
 
-### Workflow Execution Details
+### Required Tools
 
-**clang-format Check Workflow Architecture**
+| Tool | Purpose | Minimum Version |
+|------|---------|-----------------|
+| **PlatformIO** | Build system, dependency management | Latest stable |
+| **clang-format** | Code formatting | Version 13 |
+| **Git** | Version control | 2.x |
+| **Python** | PlatformIO backend | 3.7+ |
+
+### PlatformIO Configuration
+
+The repository includes a complete PlatformIO configuration at `platformio.ini` supporting 14 M5Stack boards across 45 build environments. Developers should use PlatformIO for local builds and testing.
+
+```bash
+# Install PlatformIO
+pip install platformio
+
+# Build specific example for a board
+pio run -e m5stack-cores3_simple
+
+# Run tests (if implemented)
+pio test -e m5stack-cores3_simple
+
+# Clean build artifacts
+pio run --target clean
+```
+
+For the complete build matrix, see [Example Build Matrix](#6.4).
+
+### Code Formatting Setup
+
+Install clang-format version 13 to match CI requirements:
+
+```bash
+# Ubuntu/Debian
+apt install clang-format-13
+
+# macOS
+brew install clang-format@13
+
+# Verify version
+clang-format --version
+```
+
+Format code before committing:
+
+```bash
+# Format all C/C++ files in src/
+clang-format -i src/**/*.{cpp,hpp,h,c}
+
+# Format test files
+clang-format -i pio_project/test/**/*.{cpp,hpp}
+
+# Format examples
+clang-format -i examples/**/*.{cpp,ino}
+```
+
+The `.clang-format` configuration enforces Google style with project-specific modifications. See [Code Standards](#8.2) for details.
+
+Sources: [.github/workflows/clang-format-check.yml:63-68](), [.clang-format:1-5]()
+
+---
+
+## Continuous Integration Architecture
 
 ```mermaid
-flowchart LR
-    subgraph "Trigger Conditions"
-        PUSH["git push<br/>(exclude tags)"]
-        PR_EVENT["Pull Request"]
-        MANUAL["workflow_dispatch"]
+graph LR
+    subgraph "GitHub Events"
+        Push["Push Event<br/>tags-ignore: *.*.*, v*.*.*<br/>branches: *"]
+        PR["Pull Request Event<br/>any branch"]
+        Release["Release Event"]
+        Manual["workflow_dispatch<br/>Manual Trigger"]
     end
     
-    subgraph "Path Filters"
-        PATHS["File Extensions:<br/>.ino .cpp .hpp<br/>.h .c .inl"]
-    end
-    
-    subgraph "Matrix Strategy"
-        MATRIX["matrix.path"]
-        SRC["check: src/<br/>exclude: (none)"]
-        TEST["check: pio_project/test/<br/>exclude: (none)"]
-        EXAMPLES["check: examples/Basic/<br/>exclude: (none)"]
+    subgraph "Workflow: clang-format-check.yml"
+        FormatJob["Job: formatting-check<br/>runs-on: ubuntu-latest"]
         
-        MATRIX --> SRC
-        MATRIX --> TEST
-        MATRIX --> EXAMPLES
+        subgraph "Matrix Strategy"
+            PathSrc["path: src<br/>exclude: ''"]
+            PathTest["path: pio_project/test<br/>exclude: ''"]
+            PathExamples["path: examples/Basic<br/>exclude: ''"]
+        end
+        
+        FormatAction["Action: jidicula/clang-format-action@v4.10.2<br/>clang-format-version: 13<br/>include-regex: INCLUDE_REGEX"]
     end
     
-    subgraph "Validation"
-        ACTION["jidicula/clang-format-action<br/>v4.10.2"]
-        VERSION["clang-format-version: 13"]
-        REGEX["INCLUDE_REGEX env var"]
+    subgraph "Workflow: Arduino-Lint-Check.yml"
+        LintJob["Job: lint<br/>runs-on: ubuntu-latest"]
+        LintAction["Action: arduino/arduino-lint-action@v2<br/>library-manager: update<br/>compliance: strict"]
     end
     
-    subgraph "Result"
-        PASS["All Checks Pass"]
-        FAIL["Format Violations Found"]
+    subgraph "Workflow: doxygen-gh-pages.yml"
+        DoxygenJob["Job: deploy<br/>runs-on: ubuntu-latest"]
+        DoxygenAction["Action: m5stack/M5Utility/.github/actions/doxygen@develop<br/>doxygen_version: 1.11.0<br/>branch: gh-pages<br/>folder: docs/html"]
     end
     
-    PUSH --> PATHS
-    PR_EVENT --> PATHS
-    MANUAL --> MATRIX
+    Push --> FormatJob
+    PR --> FormatJob
+    Push --> LintJob
+    PR --> LintJob
+    Release --> DoxygenJob
+    Manual --> DoxygenJob
     
-    PATHS --> MATRIX
+    FormatJob --> PathSrc
+    FormatJob --> PathTest
+    FormatJob --> PathExamples
     
-    SRC --> ACTION
-    TEST --> ACTION
-    EXAMPLES --> ACTION
+    PathSrc --> FormatAction
+    PathTest --> FormatAction
+    PathExamples --> FormatAction
     
-    ACTION --> VERSION
-    VERSION --> REGEX
-    
-    REGEX --> PASS
-    REGEX --> FAIL
+    LintJob --> LintAction
+    DoxygenJob --> DoxygenAction
 ```
 
-**Sources**: [.github/workflows/clang-format-check.yml:1-69]()
+**Concurrency Control**: All workflows use `github.workflow` and `github.ref` for concurrency grouping with `cancel-in-progress: true`, preventing redundant builds when pushing multiple commits rapidly.
 
-The `clang-format-check.yml` workflow uses a matrix strategy to check three directory trees independently. Each matrix entry specifies a `check` path and optional `exclude` regex. The workflow leverages the `jidicula/clang-format-action` with clang-format version 13, applying the `.clang-format` configuration located at the repository root.
+**File Path Filtering**: The clang-format workflow only triggers when files matching patterns `**.{ino,cpp,hpp,h,c,inl}` are modified, reducing unnecessary CI runs.
 
-**Key Configuration Parameters**:
-- **Include Regex** (line 4): `^.*\.((((c|C)(c|pp|xx|\+\+)?$)|((h|H)h?(pp|xx|\+\+)?$))|(inl|ino|pde|proto|cu))$` matches C/C++ source files
-- **Concurrency Control** (lines 38-40): Cancels in-progress runs when new commits are pushed to the same branch
-- **Matrix Paths** (lines 48-54): Three separate checks for source, test, and example code
+Sources: [.github/workflows/clang-format-check.yml:38-68](), [.github/workflows/Arduino-Lint-Check.yml:13-27](), [.github/workflows/doxygen-gh-pages.yml:11-26]()
+
+---
+
+## Code Organization for New Units
+
+When adding a new unit to M5UnitUnified, follow this structure:
+
+### Directory Layout
+
+```
+lib/
+└── M5Unit-{NAME}/
+    ├── M5Unit{NAME}.hpp          # Public header
+    ├── M5Unit{NAME}.cpp          # Implementation
+    └── unit/
+        └── unit_{NAME}.hpp        # Internal header (if needed)
+
+examples/
+└── Unit{NAME}/
+    ├── Simple/
+    │   └── Simple.ino
+    ├── SelfUpdate/
+    │   └── SelfUpdate.ino
+    └── ComponentOnly/
+        └── ComponentOnly.ino
+
+pio_project/test/
+└── embedded/
+    └── test_unit_{name}/
+        └── test_unit_{name}.cpp
+```
+
+### Header Structure
+
+New unit headers should follow this pattern:
+
+```cpp
+// M5Unit{NAME}.hpp
+#ifndef M5_UNIT_COMPONENT_{NAME}_HPP
+#define M5_UNIT_COMPONENT_{NAME}_HPP
+
+#include <M5UnitUnified.hpp>
+#include <M5Utility.h>
+// Protocol-specific includes
+#include <Wire.h>  // For I2C units
+
+namespace m5 {
+namespace unit {
+
+class Unit{NAME} : public Component {
+    M5_UNIT_COMPONENT_HPP_BUILDER(Unit{NAME}, 0x{ADDR});
+    
+public:
+    // Configuration structure
+    struct config_t {
+        // Unit-specific configuration
+    };
+    
+    explicit Unit{NAME}(uint8_t addr = DEFAULT_ADDRESS);
+    virtual ~Unit{NAME}() {}
+    
+    virtual bool begin() override;
+    virtual void update(const bool force = false) override;
+    
+    // Unit-specific public methods
+    
+protected:
+    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER();
+    
+    // Unit-specific protected members
+};
+
+}  // namespace unit
+}  // namespace m5
+#endif
+```
+
+Key patterns to follow:
+- Use `M5_UNIT_COMPONENT_HPP_BUILDER` macro for common component boilerplate
+- Implement `begin()` for initialization and hardware detection
+- Implement `update()` for periodic data acquisition
+- Use `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` for periodic sensor units
+
+For builder macro details, see [Builder Macros](#10.4).
+
+---
+
+## Quality Assurance Checklist
+
+Before submitting a pull request, ensure:
+
+### Code Quality
+
+- [ ] Code formatted with `clang-format` version 13
+- [ ] No compiler warnings with `-Wall -Wextra -Werror` flags
+- [ ] Follows naming conventions (PascalCase for classes, snake_case for members)
+- [ ] Header guards use format `M5_UNIT_COMPONENT_{NAME}_HPP`
+- [ ] Includes are organized (system headers, then project headers)
+
+### Documentation
+
+- [ ] Public methods have Doxygen comments with `@brief`, `@param`, `@return`
+- [ ] Complex algorithms have inline comments
+- [ ] Examples demonstrate all key functionality
+- [ ] README.md updated if adding new features
+
+### Testing
+
+- [ ] Builds successfully on at least one M5Stack board
+- [ ] Example sketches compile and run
+- [ ] Hardware tested if possible (document setup in PR)
+- [ ] Unit tests added for testable logic
 
 ### Arduino Library Compliance
 
-The `Arduino-Lint-Check.yml` workflow validates that the library structure conforms to Arduino library specification 1.5 format. It executes on pushes and pull requests targeting the `main` or `master` branches.
+The Arduino Lint action enforces strict compliance:
+- Valid `library.properties` format
+- Correct version numbering (semantic versioning)
+- Proper `keywords.txt` syntax
+- License file present
 
-**Compliance Configuration**:
-- **Compliance Level** (line 26): `strict` - enforces all Arduino library requirements
-- **Library Manager** (line 25): `update` - checks compatibility with Arduino Library Manager
-- **Project Type** (line 27): `all` - validates all aspects of library structure
+Sources: [.github/workflows/Arduino-Lint-Check.yml:23-27](), [.github/workflows/clang-format-check.yml:4-5]()
 
-**Sources**: [.github/workflows/Arduino-Lint-Check.yml:1-28]()
+---
 
-### Documentation Generation
+## Issue and Pull Request Templates
 
-The `doxygen-gh-pages.yml` workflow generates API documentation using Doxygen 1.11.0 and deploys it to the `gh-pages` branch. This workflow only triggers on release events or manual dispatch.
+### Bug Report Template
 
-**Documentation Pipeline**:
-1. **Action**: `m5stack/M5Utility/.github/actions/doxygen@develop` (line 20) - shared action from M5Utility repository
-2. **Doxygen Version**: 1.11.0 (line 22)
-3. **Configuration**: `docs/Doxyfile` (line 26)
-4. **Deployment Target**: `gh-pages` branch (line 24)
-5. **Output Location**: `docs/html/` (line 25)
+The repository provides a structured bug report template to ensure consistent issue reporting:
 
-**Sources**: [.github/workflows/doxygen-gh-pages.yml:1-27]()
+```mermaid
+graph TD
+    BugForm["bug-report.yml<br/>GitHub Issue Form"]
+    
+    Sections["Required Sections"]
+    
+    Desc["description<br/>Clear bug description<br/>Required: true"]
+    Repro["reproduce<br/>Step-by-step instructions<br/>Required: true"]
+    Expected["expected<br/>Expected behavior<br/>Required: true"]
+    
+    Optional["Optional Sections"]
+    
+    Screenshots["screenshots<br/>Visual aids"]
+    Env["information<br/>OS, IDE, version"]
+    Additional["additional<br/>Extra context"]
+    
+    Checklist["Issue Checklist"]
+    
+    SearchCheck["Searched previous issues<br/>Required: true"]
+    DetailsCheck["Contains necessary details<br/>Required: true"]
+    
+    BugForm --> Sections
+    BugForm --> Optional
+    BugForm --> Checklist
+    
+    Sections --> Desc
+    Sections --> Repro
+    Sections --> Expected
+    
+    Optional --> Screenshots
+    Optional --> Env
+    Optional --> Additional
+    
+    Checklist --> SearchCheck
+    Checklist --> DetailsCheck
+```
 
-## Code Formatting Configuration
+**Community Guidance**: The template directs troubleshooting questions to the M5Stack community forum at https://community.m5stack.com rather than GitHub issues, reserving issues for verified defects.
 
-The `.clang-format` file defines formatting rules based on Google C++ Style Guide with project-specific customizations. Key deviations from the Google standard include:
+**Label Assignment**: Bug reports automatically receive `type: bug` label for triage.
+
+Sources: [.github/ISSUE_TEMPLATE/bug-report.yml:1-83]()
+
+---
+
+## clang-format Configuration Overview
+
+The `.clang-format` file defines code style rules enforced by CI. Key configurations:
 
 | Setting | Value | Purpose |
 |---------|-------|---------|
-| `BasedOnStyle` | `Google` | Foundation style guide |
-| `ColumnLimit` | `120` | Maximum line width |
-| `IndentWidth` | `4` | Spaces per indentation level |
-| `AllowShortFunctionsOnASingleLine` | `false` | Forces function bodies on separate lines |
-| `BreakBeforeBraces` | `Custom` | Custom brace placement rules |
-| `BraceWrapping.AfterFunction` | `true` | Function opening brace on new line |
-| `AlignConsecutiveMacros` | `true` | Aligns macro definitions |
-| `AlignConsecutiveAssignments` | `true` | Aligns assignment operators |
-| `PointerAlignment` | `Left` | `int* ptr` style |
-| `SortIncludes` | `false` | Preserves include order |
+| `BasedOnStyle` | Google | Foundation style guide |
+| `ColumnLimit` | 120 | Maximum line length |
+| `IndentWidth` | 4 | Spaces per indentation level |
+| `PointerAlignment` | Left | `int* ptr` not `int *ptr` |
+| `BreakBeforeBraces` | Custom | Function braces on new line |
+| `AlignConsecutiveAssignments` | true | Align `=` in consecutive lines |
+| `AlignConsecutiveMacros` | true | Align macro definitions |
+| `SortIncludes` | false | Preserve manual include order |
 
-**Include Grouping Strategy** (lines 69-82):
-The configuration defines four priority groups for include directives:
-1. Priority 1: C standard headers (`<*.h>`)
-2. Priority 2: C++ extension headers and standard library (`<ext/*.h>`, `<*`)
-3. Priority 3: Project headers (all others)
+**Critical for Consistency**: The CI uses clang-format version 13 specifically. Other versions may produce different formatting results, causing CI failures.
 
-**Sources**: [.clang-format:1-167]()
+**File Coverage**: The CI checks three paths with separate matrix entries:
+1. `src/` - Core library implementation
+2. `pio_project/test/` - Test code
+3. `examples/Basic/` - Example sketches
 
-## Issue Reporting Template
+**Include Regex**: Files matched by `^.*\.((((c|C)(c|pp|xx|\+\+)?$)|((h|H)h?(pp|xx|\+\+)?$))|(inl|ino|pde|proto|cu))$` are validated.
 
-The project provides a structured bug report template that guides users through providing necessary information for effective issue resolution. The template follows GitHub's issue forms syntax.
+Sources: [.clang-format:1-167](), [.github/workflows/clang-format-check.yml:4-68]()
 
-**Bug Report Template Structure**
+---
+
+## Documentation Generation
+
+Documentation is automatically generated and deployed via the Doxygen workflow:
 
 ```mermaid
-flowchart TD
-    START["Open New Issue"]
-    TYPE["Select: Bug report"]
+sequenceDiagram
+    participant Dev as Developer
+    participant GH as GitHub
+    participant WF as doxygen-gh-pages.yml
+    participant Action as M5Utility/doxygen@develop
+    participant Pages as gh-pages Branch
     
-    subgraph "Required Fields"
-        DESC["Describe the bug<br/>(textarea)"]
-        REPRO["To reproduce<br/>(step-by-step)"]
-        EXPECTED["Expected behavior<br/>(description)"]
-    end
+    Dev->>GH: Create Release
+    GH->>WF: Trigger workflow
+    WF->>Action: Run doxygen action
     
-    subgraph "Optional Fields"
-        SCREENSHOTS["Screenshots<br/>(attachments)"]
-        ENV["Environment<br/>OS, IDE, Version"]
-        CONTEXT["Additional context"]
-    end
+    Note over Action: Clone repository
+    Note over Action: Install Doxygen 1.11.0
     
-    subgraph "Validation Checklist"
-        SEARCH["Searched existing issues?"]
-        COMPLETE["Contains necessary details?"]
-    end
+    Action->>Action: Run doxygen with docs/Doxyfile
     
-    SUBMIT["Submit Issue"]
-    LABEL["Auto-label: type: bug"]
+    Note over Action: Generate HTML in docs/html/
     
-    START --> TYPE
-    TYPE --> DESC
-    DESC --> REPRO
-    REPRO --> EXPECTED
+    Action->>Pages: Commit and push to gh-pages
+    Pages->>GH: Deploy to GitHub Pages
     
-    EXPECTED --> SCREENSHOTS
-    SCREENSHOTS --> ENV
-    ENV --> CONTEXT
-    
-    CONTEXT --> SEARCH
-    SEARCH --> COMPLETE
-    
-    COMPLETE -->|"Both checked"| SUBMIT
-    SUBMIT --> LABEL
+    Note over GH: Documentation available at<br/>github.io/M5UnitUnified
 ```
 
-**Sources**: [.github/ISSUE_TEMPLATE/bug-report.yml:1-83]()
+**Doxygen Configuration**: Located at `docs/Doxyfile`, contains project-specific settings for API documentation generation.
 
-**Template Fields**:
+**Deployment Strategy**: 
+- **Trigger**: Release events or manual workflow dispatch
+- **Target Branch**: `gh-pages`
+- **Output Folder**: `docs/html/`
+- **Doxygen Version**: 1.11.0 for consistency
 
-1. **Markdown Guidance** (lines 11-16): Directs users to community forums for troubleshooting rather than GitHub issues for general questions
-2. **Bug Description** (lines 18-23): Required field with clear, concise bug description
-3. **Reproduction Steps** (lines 25-35): Required structured steps to reproduce the issue
-4. **Expected Behavior** (lines 37-42): Required explanation of correct behavior
-5. **Environment Information** (lines 51-65): Optional but structured template for OS, IDE version, and library version
-6. **Validation Checklist** (lines 74-82): Requires confirmation that existing issues were searched and report is complete
+**Manual Deployment**: Maintainers can manually trigger documentation updates without creating a release using the workflow_dispatch event.
 
-The template automatically applies the `type: bug` label to new issues (line 9).
+Sources: [.github/workflows/doxygen-gh-pages.yml:1-27]()
 
-## Development Environment Setup
+---
 
-Contributors typically work with the following tools and dependencies:
+## Development Best Practices
 
-**Required Tools**:
-- **clang-format 13**: For code formatting validation and automatic formatting
-- **PlatformIO**: For building and testing across 14+ device configurations
-- **Git**: Version control with branch-based workflow
+### Adapter Usage Patterns
 
-**Optional Tools**:
-- **Arduino IDE 1.8.19+**: Alternative development environment
-- **Doxygen 1.11.0**: Local documentation generation
+When implementing new units:
 
-**Development Dependencies**:
-The project requires several M5Stack libraries as dependencies (managed via PlatformIO or Arduino Library Manager):
-- `M5Unified`
-- `M5Utility`
-- `M5HAL`
-- 16+ M5Unit libraries (ENV, METER, HUB, HEART, etc.)
+- **I2C Units**: Use `m5::unit::Adapter` with `AdapterI2C` for standard I2C communication
+- **GPIO Units**: Use `AdapterGPIO` for RMT-based protocols (e.g., WS2812B, DHT sensors)
+- **UART Units**: Use `AdapterUART` for serial communication (e.g., GNSS, fingerprint modules)
+- **SPI Units**: Use `AdapterSPI` for SPI devices (future expansion)
 
-For comprehensive build configuration details, see [Build System](#6). For testing infrastructure, see [Testing](#7).
+See [Adapter Pattern](#3.3) for architectural details.
 
-## Contribution Areas
+### Component Lifecycle
 
-Typical contribution scenarios include:
+Ensure proper lifecycle management:
 
-1. **New Unit Support**: Implementing new Component subclasses for additional M5Stack sensors (see [Component System](#3.1))
-2. **Adapter Enhancements**: Extending communication protocol support or adding new implementations (see [Adapter Pattern](#3.3))
-3. **Bug Fixes**: Addressing issues in existing component implementations or core infrastructure
-4. **Documentation**: Improving inline documentation, examples, or wiki content
-5. **Test Coverage**: Adding or enhancing unit tests for components (see [Writing Unit Tests](#7.2))
+1. **Construction**: Initialize default configuration, do not access hardware
+2. **begin()**: Detect hardware, validate I2C address, perform initial configuration
+3. **update()**: Acquire new measurements, update internal state, set `_updated` flag
+4. **Access Methods**: Provide const getter methods for application data access
 
-Each contribution type flows through the same quality assurance pipeline described above, ensuring consistent code quality across the entire codebase.
+See [Component System](#3.1) for implementation requirements.
+
+### Dependency Management
+
+- New units should be added to `lib/M5Unit-{NAME}/` as separate libraries
+- Update `platformio.ini` with `lib_deps` entries for external dependencies
+- Use `lib_ignore = M5UnitUnified` in test environments to use local source
+
+See [PlatformIO Configuration](#6.1) for dependency setup.
+
+---
+
+## Next Steps
+
+- **Set up local environment**: Install PlatformIO and clang-format
+- **Review CI workflows**: Understand automated checks in [CI/CD Pipeline](#8.1)
+- **Study code standards**: Learn formatting rules in [Code Standards](#8.2)
+- **Read contribution guide**: Follow procedures in [Contributing](#8.3)
+- **Explore examples**: Study `examples/` directory for usage patterns
+- **Check build system**: Review [PlatformIO Configuration](#6.1) for build matrix
+
+---
+
+Sources: [.github/workflows/clang-format-check.yml:1-70](), [.github/workflows/doxygen-gh-pages.yml:1-27](), [.github/workflows/Arduino-Lint-Check.yml:1-28](), [.github/ISSUE_TEMPLATE/bug-report.yml:1-83](), [.clang-format:1-167]()

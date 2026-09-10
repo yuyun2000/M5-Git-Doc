@@ -36,34 +36,35 @@ For alternative patterns, see:
 
 ## Pattern Overview
 
-The Simple Pattern follows a three-phase lifecycle:
+The Simple Pattern follows a two-phase lifecycle: setup and main loop. In setup, units are registered with the `UnitUnified` manager and initialized. In the main loop, the manager polls all registered units.
 
 ```mermaid
-graph LR
-    A["Setup Phase"] --> B["Main Loop Phase"]
-    B --> B
-    
-    subgraph "Setup Phase"
+graph TB
+    subgraph "Setup Phase (setup function)"
         S1["M5.begin()"]
-        S2["Wire.begin()"]
-        S3["Units.add(unit, Wire)"]
-        S4["Units.begin()"]
+        S2["M5.getPin(m5::pin_name_t::port_a_sda)<br/>M5.getPin(m5::pin_name_t::port_a_scl)"]
+        S3["Wire.begin(pin_num_sda, pin_num_scl, 400000U)"]
+        S4["Units.add(unit, Wire)"]
+        S5["Units.begin()"]
         S1 --> S2
         S2 --> S3
         S3 --> S4
+        S4 --> S5
     end
     
-    subgraph "Main Loop Phase"
+    subgraph "Main Loop Phase (loop function)"
         L1["M5.update()"]
         L2["Units.update()"]
-        L3["unit.updated()?"]
-        L4["unit.getData()"]
+        L3["unit.updated()"]
+        L4["Access data:<br/>unit.co2(), unit.temperature(), unit.humidity()"]
         L1 --> L2
         L2 --> L3
-        L3 -->|true| L4
-        L3 -->|false| L1
+        L3 -->|"true"| L4
+        L3 -->|"false"| L1
         L4 --> L1
     end
+    
+    S5 --> L1
 ```
 
 **Sources**: [examples/Basic/Simple/main/Simple.cpp:17-42]()
@@ -72,16 +73,19 @@ graph LR
 
 ## Core Components and Their Roles
 
-| Component | Class/Type | Role |
-|-----------|-----------|------|
-| **Manager** | `m5::unit::UnitUnified` | Orchestrates lifecycle for all registered units |
-| **Unit Instance** | `m5::unit::UnitCO2` (example) | Concrete unit implementation inheriting from `Component` |
-| **Communication** | `TwoWire` / `HardwareSerial` / GPIO pins | Provides hardware interface to manager |
-| **Adapter** | `AdapterI2C` / `AdapterGPIO` / `AdapterUART` | Created internally by manager during `add()` |
+| Component | Class/Type | Role | Created By |
+|-----------|-----------|------|------------|
+| **Manager** | `m5::unit::UnitUnified` | Orchestrates lifecycle for all registered units via `add()`, `begin()`, `update()` | Application code |
+| **Unit Instance** | `m5::unit::UnitCO2` (example) | Concrete unit implementation inheriting from `m5::unit::Component` | Application code |
+| **Communication Backend** | `TwoWire` / `HardwareSerial` / GPIO pin numbers | Provides low-level hardware interface | Application code (Arduino framework) |
+| **Adapter** | `m5::unit::AdapterI2C` / `m5::unit::AdapterGPIO` / `m5::unit::AdapterUART` | Abstracts communication protocol, manages transactions | `UnitUnified::add()` internally |
 
-The manager maintains a linked list of `Component*` pointers and iterates through them during `Units.update()`, calling each component's `update()` method.
+**Key interactions**:
+- Application calls `Units.add(unit, Wire)` which internally creates an `AdapterI2C` and calls `unit.assign(adapter)`
+- `Units.begin()` iterates registered units and calls each `unit.begin()`
+- `Units.update()` iterates registered units and calls each `unit.update()` (unless `self_update` flag is set)
 
-**Sources**: [examples/Basic/Simple/main/Simple.cpp:14-15](), [README.md:58-59]()
+**Sources**: [examples/Basic/Simple/main/Simple.cpp:14-15](), [README.md:55-71]()
 
 ---
 
@@ -89,58 +93,68 @@ The manager maintains a linked list of `Component*` pointers and iterates throug
 
 ### Initialization Sequence
 
+Initialization sequence showing the interaction between application code and M5UnitUnified classes:
+
 ```mermaid
 sequenceDiagram
-    participant App as "Application"
+    participant App as "Application (Simple.cpp)"
     participant M5 as "M5Unified"
-    participant Wire as "TwoWire (Arduino)"
-    participant Units as "UnitUnified"
-    participant Unit as "UnitCO2"
-    participant Adapter as "AdapterI2C"
+    participant Wire as "TwoWire (Arduino Wire)"
+    participant Units as "m5::unit::UnitUnified"
+    participant Unit as "m5::unit::UnitCO2"
+    participant Adapter as "m5::unit::AdapterI2C"
     
     App->>M5: "M5.begin()"
-    App->>M5: "M5.getPin(port_a_sda/scl)"
-    M5-->>App: "pin numbers"
-    App->>Wire: "Wire.begin(pins, 400kHz)"
+    App->>M5: "M5.getPin(m5::pin_name_t::port_a_sda)"
+    M5-->>App: "pin_num_sda"
+    App->>M5: "M5.getPin(m5::pin_name_t::port_a_scl)"
+    M5-->>App: "pin_num_scl"
+    App->>Wire: "Wire.begin(pin_num_sda, pin_num_scl, 400000U)"
     
     App->>Units: "Units.add(unit, Wire)"
-    Note over Units: "Creates AdapterI2C internally"
-    Units->>Adapter: "new AdapterI2C(Wire)"
-    Units->>Unit: "assign(adapter)"
-    Units-->>App: "returns bool"
+    Note over Units,Adapter: "UnitUnified internally creates adapter"
+    Units->>Adapter: "new AdapterI2C(Wire, ...)"
+    Units->>Unit: "unit.assign(shared_ptr<Adapter>)"
+    Units-->>App: "return true/false"
     
     App->>Units: "Units.begin()"
-    Units->>Unit: "begin()"
-    Unit->>Adapter: "I2C transactions"
-    Unit-->>Units: "returns bool"
-    Units-->>App: "returns bool"
+    loop "For each registered unit"
+        Units->>Unit: "unit.begin()"
+        Unit->>Adapter: "I2C transactions (device initialization)"
+        Adapter->>Wire: "beginTransmission/write/endTransmission"
+        Wire-->>Adapter: "status"
+        Adapter-->>Unit: "status"
+        Unit-->>Units: "return true/false"
+    end
+    Units-->>App: "return true/false (all units initialized)"
 ```
 
-**Sources**: [examples/Basic/Simple/main/Simple.cpp:21-31](), [README.md:64-73]()
+**Sources**: [examples/Basic/Simple/main/Simple.cpp:21-31](), [README.md:58-71]()
 
 ### Code Example Walkthrough
 
 The canonical Simple Pattern implementation from [examples/Basic/Simple/main/Simple.cpp:1-42]():
 
+**Global Declarations** (lines 14-15):
 ```cpp
-// Global instances
-m5::unit::UnitUnified Units;
-m5::unit::UnitCO2 unit;
+m5::unit::UnitUnified Units;  // Manager instance
+m5::unit::UnitCO2 unit;       // Unit instance (inherits from Component)
 ```
 
-**Setup Phase**:
-- Lines 21-23: Retrieve SDA/SCL pins using `M5.getPin()` with `port_a_sda` / `port_a_scl` constants
-- Line 24: Initialize `Wire` at 400kHz with explicit pins
-- Line 27: `Units.add(unit, Wire)` - Registers unit with manager, internally creates `AdapterI2C`
-- Line 28: `Units.begin()` - Calls `begin()` on all registered units
+**Setup Phase** (lines 17-31):
+- **Line 19**: `M5.begin()` - Initialize M5Stack hardware
+- **Lines 21-22**: `M5.getPin(m5::pin_name_t::port_a_sda)` and `M5.getPin(m5::pin_name_t::port_a_scl)` - Retrieve board-specific I2C pin numbers
+- **Line 24**: `Wire.begin(pin_num_sda, pin_num_scl, 400000U)` - Initialize I2C bus at 400kHz
+- **Line 27**: `Units.add(unit, Wire)` - Register unit with manager; internally creates `AdapterI2C(Wire)` and calls `unit.assign(adapter)`
+- **Line 28**: `Units.begin()` - Initialize all registered units; calls `unit.begin()` which performs device-specific I2C setup
 
-**Main Loop**:
-- Line 36: `M5.update()` - Updates M5Unified state (buttons, display, etc.)
-- Line 37: `Units.update()` - Manager calls `update()` on each registered unit
-- Line 38: `unit.updated()` - Check if new data available (reads `_updated` flag)
-- Line 40: Access unit-specific data methods: `unit.co2()`, `unit.temperature()`, `unit.humidity()`
+**Main Loop** (lines 34-42):
+- **Line 36**: `M5.update()` - Update M5Unified state (buttons, display, power management)
+- **Line 37**: `Units.update()` - Manager iterates all registered units and calls `unit.update()` on each
+- **Line 38**: `unit.updated()` - Check boolean `_updated` flag; returns `true` if new data was retrieved in last `update()` call
+- **Line 40**: `unit.co2()`, `unit.temperature()`, `unit.humidity()` - Access cached sensor data from last successful update
 
-**Sources**: [examples/Basic/Simple/main/Simple.cpp:14-42]()
+**Sources**: [examples/Basic/Simple/main/Simple.cpp:1-42]()
 
 ---
 
@@ -252,16 +266,19 @@ sequenceDiagram
 
 ### Update Timing and Interval
 
-The `Component` base class includes an `_interval` field controlling update frequency:
+The `m5::unit::Component` base class includes an `_interval` member variable (in milliseconds) that controls update frequency:
 
-- **Default**: Each unit defines its own optimal polling interval
-- **Manager behavior**: `Units.update()` checks elapsed time since last update
-- **Skipping**: If insufficient time has passed, `update()` returns early without hardware communication
-- **updated() flag**: Set to `true` only when new data is actually retrieved and processed
+| Mechanism | Description |
+|-----------|-------------|
+| **Interval field** | Each unit class sets a default `_interval` value appropriate for the sensor (e.g., 100ms for environmental sensors) |
+| **Elapsed time check** | `Component::update()` checks `millis()` against last update timestamp |
+| **Early return** | If `(millis() - _last_update) < _interval`, `update()` returns immediately without I2C/UART/GPIO communication |
+| **`_updated` flag** | Set to `true` only when `update()` performs actual hardware communication and successfully retrieves new data |
+| **Application check** | Application calls `unit.updated()` to determine if new data is available before accessing data methods |
 
-This automatic throttling prevents excessive I2C/GPIO/UART traffic and ensures predictable update rates.
+This automatic throttling prevents excessive bus traffic and ensures predictable polling rates across multiple units managed by `UnitUnified`.
 
-**Sources**: [README.md:76-83]()
+**Sources**: [examples/Basic/Simple/main/Simple.cpp:37-40]()
 
 ---
 
@@ -300,46 +317,53 @@ Common failure scenarios:
 
 ## Complete I2C Example (UnitCO2)
 
-The complete flow from [examples/Basic/Simple/main/Simple.cpp:1-42]():
+Complete Simple Pattern flow showing all function calls from [examples/Basic/Simple/main/Simple.cpp:1-42]():
 
 ```mermaid
 graph TB
-    subgraph "setup()"
+    subgraph "setup() function (lines 17-31)"
         S1["M5.begin()"]
-        S2["pin_num_sda = M5.getPin(port_a_sda)<br/>pin_num_scl = M5.getPin(port_a_scl)"]
-        S3["Wire.begin(sda, scl, 400kHz)"]
+        S2["pin_num_sda = M5.getPin(m5::pin_name_t::port_a_sda)<br/>pin_num_scl = M5.getPin(m5::pin_name_t::port_a_scl)"]
+        S3["Wire.begin(pin_num_sda, pin_num_scl, 400000U)"]
         S4["Units.add(unit, Wire)"]
         S5["Units.begin()"]
-        S6{"Success?"}
-        S7["M5.Display.clear(TFT_RED)"]
-        S8["Continue"]
+        S6{"Returns true?"}
+        S7["M5_LOGE('Failed to add/begin')<br/>M5.Display.clear(TFT_RED)"]
+        S8["Setup complete"]
         
         S1 --> S2
         S2 --> S3
         S3 --> S4
         S4 --> S5
         S5 --> S6
-        S6 -->|No| S7
-        S6 -->|Yes| S8
+        S6 -->|"false"| S7
+        S6 -->|"true"| S8
     end
     
-    subgraph "loop()"
+    subgraph "loop() function (lines 34-42)"
         L1["M5.update()"]
         L2["Units.update()"]
-        L3{"unit.updated()?"}
-        L4["M5_LOGI: co2(), temperature(), humidity()"]
-        L5["Continue loop"]
+        L3{"unit.updated()"}
+        L4["M5_LOGI('CO2:%u Temp:%f Hum:%f',<br/>unit.co2(), unit.temperature(), unit.humidity())"]
+        L5["Next iteration"]
         
         L1 --> L2
         L2 --> L3
-        L3 -->|true| L4
-        L3 -->|false| L5
+        L3 -->|"true"| L4
+        L3 -->|"false"| L5
         L4 --> L5
     end
     
     S8 --> L1
     L5 --> L1
 ```
+
+**Key method calls**:
+- `m5::unit::UnitUnified::add(Component&, TwoWire&)` - Registers unit, creates `AdapterI2C`
+- `m5::unit::UnitUnified::begin()` - Calls `Component::begin()` on all registered units
+- `m5::unit::UnitUnified::update()` - Calls `Component::update()` on all registered units (respecting `_interval`)
+- `m5::unit::Component::updated()` - Returns `_updated` boolean flag
+- `m5::unit::UnitCO2::co2()`, `::temperature()`, `::humidity()` - Unit-specific data accessors
 
 **Sources**: [examples/Basic/Simple/main/Simple.cpp:1-42]()
 
@@ -405,13 +429,14 @@ The `[example]` section at [platformio.ini:159-161]() adds `M5Unit-ENV` dependen
 
 ## Key Advantages of Simple Pattern
 
-| Advantage | Description |
-|-----------|-------------|
-| **Centralized lifecycle** | Single `Units.begin()` and `Units.update()` manage all units |
-| **Automatic throttling** | Manager respects each unit's `_interval` for optimal polling |
-| **Consistent API** | Same pattern works for I2C, GPIO, and UART units |
-| **Error detection** | Boolean return values from `add()` and `begin()` enable early failure detection |
-| **Minimal boilerplate** | No manual adapter creation or update scheduling required |
+| Advantage | Implementation Detail |
+|-----------|----------------------|
+| **Centralized lifecycle** | Single `UnitUnified::begin()` and `UnitUnified::update()` manage all registered `Component` instances |
+| **Automatic throttling** | Manager respects each unit's `Component::_interval` member for optimal polling without manual timing logic |
+| **Consistent API** | Same `Units.add()`, `Units.begin()`, `Units.update()` pattern works for I2C, GPIO, UART, and SPI units |
+| **Error detection** | Boolean return values from `add()` and `begin()` enable early failure detection in `setup()` |
+| **Minimal boilerplate** | No manual `Adapter` creation or `update()` scheduling; manager handles internally |
+| **Adapter abstraction** | Manager creates appropriate `AdapterI2C`, `AdapterGPIO`, or `AdapterUART` based on `add()` parameters |
 
 ---
 

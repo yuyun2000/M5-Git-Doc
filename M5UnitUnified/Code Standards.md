@@ -17,409 +17,553 @@ The following files were used as context for generating this wiki page:
 
 
 
-## Purpose and Scope
+This document describes the coding standards and formatting rules enforced in the M5UnitUnified library. It covers the `.clang-format` configuration, automated enforcement through CI/CD, and local development workflows for maintaining consistent code style.
 
-This page documents the code formatting rules, style guidelines, and automated enforcement mechanisms used in the M5UnitUnified project. It covers the `.clang-format` configuration, the CI/CD formatting checks, and the local development workflow for maintaining consistent code style.
+For information about the CI/CD workflows that enforce these standards, see [CI/CD Pipeline](#8.1). For guidance on submitting contributions that follow these standards, see [Contributing](#8.3).
 
-For information about the broader CI/CD infrastructure (Arduino linting, Doxygen generation), see [CI/CD Pipeline](#8.1). For the complete contribution workflow including pull request processes, see [Contributing](#8.3).
+---
+
+## Overview
+
+M5UnitUnified enforces strict code formatting standards using **clang-format version 13** with a customized Google-based style. All C++ source files (`.cpp`, `.hpp`, `.h`, `.c`, `.inl`, `.ino`) are automatically checked for formatting compliance on every push and pull request through GitHub Actions.
+
+The formatting system covers:
+- Source code in [src/]()
+- Test code in [pio_project/test/]()
+- Example sketches in [examples/Basic/]()
+
+**Sources:** [.clang-format:1-168](), [.github/workflows/clang-format-check.yml:1-70]()
 
 ---
 
 ## Formatting Configuration
 
-The M5UnitUnified project uses **clang-format version 13** with a configuration based on the **Google C++ Style Guide** with project-specific customizations. All formatting rules are defined in [.clang-format:1-168]().
+### Base Style and Layout
 
-### Base Style and Key Customizations
+The configuration is based on the **Google C++ Style Guide** with significant customizations for embedded Arduino development. Key layout parameters:
 
-The configuration begins with `BasedOnStyle: Google` and applies the following major customizations:
+| Parameter | Value | Purpose |
+|-----------|-------|---------|
+| `BasedOnStyle` | `Google` | Foundation style guide |
+| `ColumnLimit` | `120` | Maximum line length before wrapping |
+| `IndentWidth` | `4` | Spaces per indentation level |
+| `TabWidth` | `4` | Tab character display width |
+| `UseTab` | `Never` | Always use spaces, never tabs |
+| `PointerAlignment` | `Left` | `int* ptr` not `int *ptr` |
 
-| Category | Setting | Value | Description |
-|----------|---------|-------|-------------|
-| **Line Length** | `ColumnLimit` | 120 | Maximum characters per line (Google default: 80) |
-| **Indentation** | `IndentWidth` | 4 | Spaces per indentation level (Google default: 2) |
-| **Indentation** | `AccessModifierOffset` | -4 | Outdent access modifiers by 4 spaces |
-| **Braces** | `BreakBeforeBraces` | Custom | Function braces on new line, others inline |
-| **Braces** | `AfterFunction` | true | Place opening brace of functions on new line |
-| **Alignment** | `AlignConsecutiveMacros` | true | Vertically align consecutive macro definitions |
-| **Alignment** | `AlignConsecutiveAssignments` | true | Vertically align consecutive assignments |
-| **Functions** | `AllowShortFunctionsOnASingleLine` | false | Never collapse function bodies to single line |
-| **Blocks** | `AllowShortBlocksOnASingleLine` | Never | Never collapse block structures to single line |
-| **Pointers** | `PointerAlignment` | Left | Pointer/reference symbols attach to type (`int* ptr`) |
-| **Includes** | `SortIncludes` | false | Do not automatically sort #include directives |
+The 120-character column limit balances readability with practical screen space on modern displays, avoiding the overly restrictive 80-character limit while preventing excessively long lines.
 
-Sources: [.clang-format:1-168]()
+**Sources:** [.clang-format:2-3](), [.clang-format:53](), [.clang-format:88](), [.clang-format:109](), [.clang-format:164-166]()
 
-### Brace Wrapping Rules
+---
 
-The `BraceWrapping` section [.clang-format:27-43]() defines Custom brace placement:
+### Alignment and Spacing Rules
 
-```yaml
-BraceWrapping:
-  AfterFunction: true      # Break after function definitions
-  AfterClass: false        # Inline for classes
-  AfterControlStatement: false  # Inline for if/while/for
-  AfterEnum: false         # Inline for enums
-  AfterStruct: false       # Inline for structs
-  SplitEmptyFunction: true # Place braces on separate lines for empty functions
-```
-
-This results in formatting like:
+#### Consecutive Element Alignment
 
 ```cpp
-// Functions: brace on new line
-void Component::begin()
-{
-    // implementation
-}
+// Enabled: AlignConsecutiveMacros and AlignConsecutiveAssignments
+#define SHORT_NAME       1
+#define VERY_LONG_NAME   2
+#define MEDIUM_NAME      3
 
-// Classes/structs: inline braces
-class UnitUnified {
-    // members
+int shortVar       = 10;
+int veryLongVar    = 20;
+int anotherVar     = 30;
+```
+
+| Rule | Value | Effect |
+|------|-------|--------|
+| `AlignConsecutiveMacros` | `true` | Aligns `#define` values vertically |
+| `AlignConsecutiveAssignments` | `true` | Aligns `=` operators in consecutive assignments |
+| `AlignConsecutiveDeclarations` | `false` | Does not align variable names (too aggressive) |
+| `AlignTrailingComments` | `true` | Aligns `//` comments at end of lines |
+
+**Sources:** [.clang-format:6-8](), [.clang-format:11]()
+
+#### Function and Template Formatting
+
+| Rule | Value | Effect |
+|------|-------|--------|
+| `AlignAfterOpenBracket` | `Align` | Arguments align with opening bracket |
+| `AllowAllParametersOfDeclarationOnNextLine` | `true` | Long parameter lists can wrap |
+| `AlwaysBreakTemplateDeclarations` | `Yes` | Template parameters always on separate line |
+| `BreakConstructorInitializers` | `BeforeColon` | Constructor initializer list breaks before `:` |
+
+```cpp
+// Template declaration formatting
+template <typename T>
+class Component {
+    // Constructor initializer formatting
+    Component(int a, int b, int c)
+        : _param_a(a)
+        , _param_b(b)
+        , _param_c(c)
+    {
+    }
 };
 ```
 
-Sources: [.clang-format:27-43]()
-
-### Include Directive Grouping
-
-The `IncludeCategories` configuration [.clang-format:69-82]() defines four priority groups:
-
-```mermaid
-graph TD
-    A["Include Directives"] --> B["Priority 1<br/>System headers with .h<br/>&lt;*.h&gt;"]
-    A --> C["Priority 2<br/>System headers without .h<br/>&lt;ext/*.h&gt;, &lt;*&gt;"]
-    A --> D["Priority 3<br/>Local headers<br/>everything else"]
-    
-    B --> E["Example:<br/>&lt;stdint.h&gt;<br/>&lt;Wire.h&gt;"]
-    C --> F["Example:<br/>&lt;vector&gt;<br/>&lt;memory&gt;<br/>&lt;ext/stdio_filebuf.h&gt;"]
-    D --> G["Example:<br/>\"M5Unified.h\"<br/>\"m5_unit_component.hpp\""]
-```
-
-**Include Grouping Priorities**
-
-Sources: [.clang-format:69-82]()
-
-### Alignment and Spacing
-
-Key alignment settings [.clang-format:6-11]() that differ from Google Style:
-
-| Setting | Value | Effect |
-|---------|-------|--------|
-| `AlignConsecutiveMacros` | true | Align macro definitions vertically |
-| `AlignConsecutiveAssignments` | true | Align assignment operators vertically |
-| `AlignConsecutiveDeclarations` | false | Do not align variable declarations |
-| `AlignTrailingComments` | true | Align trailing comments on consecutive lines |
-
-Example of aligned macros and assignments:
-```cpp
-#define SENSOR_ADDR_DEFAULT  0x76
-#define SENSOR_ADDR_ALT      0x77
-#define BUFFER_SIZE          256
-
-_address     = cfg.address;
-_clockSpeed  = cfg.clock;
-_initialized = false;
-```
-
-Sources: [.clang-format:6-11]()
+**Sources:** [.clang-format:5](), [.clang-format:14](), [.clang-format:24](), [.clang-format:50]()
 
 ---
 
-## Automated Enforcement
+### Brace Wrapping and Control Flow
 
-### clang-format-check Workflow
+The configuration uses **custom brace wrapping** with specific rules for different constructs:
 
-The GitHub Actions workflow [.github/workflows/clang-format-check.yml:1-70]() automatically validates code formatting on every push and pull request. The workflow uses `jidicula/clang-format-action@v4.10.2` with clang-format version 13.
+| Construct | Wrapping | Example |
+|-----------|----------|---------|
+| Functions | `AfterFunction: true` | Brace on new line |
+| Classes/Structs | `AfterClass: false` | Brace on same line |
+| Control Statements | `AfterControlStatement: false` | Brace on same line |
+| Namespaces | `AfterNamespace: false` | Brace on same line |
 
-```mermaid
-flowchart TD
-    A["Git Event<br/>(push/PR)"] --> B{"File Changes<br/>Match Pattern?"}
-    B -->|"Yes<br/>*.cpp, *.hpp, *.h<br/>*.c, *.ino, *.inl"| C["Trigger Workflow"]
-    B -->|"No"| Z["Skip Check"]
-    
-    C --> D["Checkout Code<br/>actions/checkout@v4"]
-    D --> E["Matrix Strategy<br/>3 Parallel Jobs"]
-    
-    E --> F1["Job 1:<br/>Check src/"]
-    E --> F2["Job 2:<br/>Check pio_project/test/"]
-    E --> F3["Job 3:<br/>Check examples/Basic/"]
-    
-    F1 --> G["clang-format-action<br/>v4.10.2"]
-    F2 --> G
-    F3 --> G
-    
-    G --> H{"All Files<br/>Formatted?"}
-    H -->|"Yes"| I["✓ Check Passed<br/>Allow Merge"]
-    H -->|"No"| J["✗ Check Failed<br/>Block Merge<br/>Show Diffs"]
-    
-    J --> K["Developer Fixes<br/>Run clang-format"]
-    K --> A
+```cpp
+// Function: brace on new line
+void updateSensor()
+{
+    if (sensor.available()) {  // Control: brace on same line
+        readData();
+    }
+}
+
+// Class: brace on same line
+class UnitCO2 : public Component {
+public:
+    bool begin() override;
+};
+
+// Namespace: brace on same line
+namespace m5 { namespace unit {
+    // ...
+}}
 ```
 
-**clang-format Check Workflow Execution Flow**
+**Sources:** [.clang-format:27-43](), [.clang-format:45]()
 
-Sources: [.github/workflows/clang-format-check.yml:1-70]()
+#### Short Statement Rules
 
-### Trigger Conditions
+| Rule | Value | Effect |
+|------|-------|--------|
+| `AllowShortBlocksOnASingleLine` | `Never` | Even `{}` must span lines |
+| `AllowShortFunctionsOnASingleLine` | `false` | No single-line functions |
+| `AllowShortIfStatementsOnASingleLine` | `WithoutElse` | `if (x) y;` allowed if no else |
+| `AllowShortLoopsOnASingleLine` | `true` | `while (condition);` allowed |
+| `AllowShortLambdasOnASingleLine` | `All` | Lambdas can be compact |
 
-The workflow triggers on [.github/workflows/clang-format-check.yml:6-32]():
+**Sources:** [.clang-format:15-20]()
 
-**Push Events:**
-- All branches except tags
-- Ignores version tags (`*.*.*`, `v*.*.*`)
+---
 
-**Pull Request Events:**
-- Against any branch
+### Include Directive Organization
 
-**File Patterns:**
-- Only when C/C++ files change: `**.cpp`, `**.hpp`, `**.h`, `**.c`, `**.ino`, `**.inl`
-- Or when configuration changes: `**.clang-format`, `**clang-format-check.yml`
+The configuration defines a **4-tier include priority system** with automatic regrouping:
 
-**Manual Trigger:**
-- `workflow_dispatch` for on-demand runs
+```cpp
+// Priority 1: C standard headers
+#include <stdint.h>
+#include <string.h>
 
-Sources: [.github/workflows/clang-format-check.yml:6-32]()
+// Priority 2: C++ standard and external libraries
+#include <algorithm>
+#include <memory>
+#include <M5Unified.h>
 
-### Parallel Check Strategy
+// Priority 3: Project headers
+#include "M5UnitUnified.hpp"
+#include "m5_unit_component.hpp"
+```
 
-The workflow uses a matrix strategy [.github/workflows/clang-format-check.yml:46-54]() to check three directories in parallel:
+| Priority | Pattern | Purpose |
+|----------|---------|---------|
+| 1 | `^<.*\.h>` | C standard headers |
+| 2 | `^<.*` | C++ standard and system headers |
+| 3 | `.*` | Project-local headers |
 
-| Job Name | Check Path | Exclude Pattern | Description |
-|----------|------------|-----------------|-------------|
-| **Job 1** | `src` | _(none)_ | Core library source code |
-| **Job 2** | `pio_project/test` | _(none)_ | GoogleTest unit tests |
-| **Job 3** | `examples/Basic` | _(none)_ | Basic example applications |
+**Important:** `SortIncludes` is set to `false`, meaning include order is preserved as written. This is critical for Arduino headers that may have order dependencies.
 
-Each job runs independently and must pass for the overall check to succeed.
+**Sources:** [.clang-format:69-82](), [.clang-format:139]()
 
-Sources: [.github/workflows/clang-format-check.yml:46-54]()
+---
 
-### File Inclusion Regex
+### Comment and Documentation
 
-The `INCLUDE_REGEX` environment variable [.github/workflows/clang-format-check.yml:4]() defines which files are checked:
+| Rule | Value | Effect |
+|------|-------|--------|
+| `ReflowComments` | `true` | Wraps comments to column limit |
+| `SpacesBeforeTrailingComments` | `2` | Two spaces before `//` comments |
+| `FixNamespaceComments` | `true` | Adds closing namespace comments |
 
-```regex
-^.*\.((((c|C)(c|pp|xx|\+\+)?$)|((h|H)h?(pp|xx|\+\+)?$))|(inl|ino|pde|proto|cu))$
+```cpp
+namespace m5 {
+namespace unit {
+
+class Component {
+    int _value;  // Member variable comment
+};
+
+}  // namespace unit
+}  // namespace m5
+```
+
+**Sources:** [.clang-format:64](), [.clang-format:138](), [.clang-format:152]()
+
+---
+
+## CI Enforcement Workflow
+
+### Automated Formatting Checks
+
+The [clang-format-check.yml](.github/workflows/clang-format-check.yml:1-70)() workflow runs on:
+- **Every push** to any branch (except release tags)
+- **Every pull request**
+- **Manual triggers** via `workflow_dispatch`
+
+Changes to the following file types trigger the workflow:
+
+```yaml
+paths:
+  - '**.ino'
+  - '**.cpp'
+  - '**.hpp'
+  - '**.h'
+  - '**.c'
+  - '**.inl'
+```
+
+**Sources:** [.github/workflows/clang-format-check.yml:6-32]()
+
+### Check Matrix
+
+The workflow checks three distinct code areas in parallel:
+
+| Matrix Path | Check Directory | Purpose |
+|-------------|----------------|---------|
+| `src` | [src/]() | Main library source code |
+| `pio_project/test` | [pio_project/test/]() | GoogleTest unit tests |
+| `examples/Basic` | [examples/Basic/]() | Example Arduino sketches |
+
+Each path is checked independently using `jidicula/clang-format-action@v4.10.2` with **clang-format version 13**.
+
+**Sources:** [.github/workflows/clang-format-check.yml:42-68]()
+
+### File Inclusion Pattern
+
+The workflow uses a comprehensive regex pattern to match C/C++ source files:
+
+```yaml
+INCLUDE_REGEX: ^.*\.((((c|C)(c|pp|xx|\+\+)?$)|((h|H)h?(pp|xx|\+\+)?$))|(inl|ino|pde|proto|cu))$
 ```
 
 This matches:
-- **C source:** `.c`, `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`
-- **C headers:** `.h`, `.H`, `.hh`, `.hpp`, `.hxx`, `.h++`
-- **Arduino:** `.ino`, `.pde`
-- **Other:** `.inl` (inline files), `.proto` (protocol buffers), `.cu` (CUDA)
+- C/C++ source: `.c`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.C`, `.CC`, `.CPP`, `.CXX`, `.C++`
+- C/C++ headers: `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.H`, `.HH`, `.HPP`, `.HXX`, `.H++`
+- Arduino: `.ino`, `.pde`
+- Special: `.inl` (inline), `.proto` (protocol buffers), `.cu` (CUDA)
 
-Sources: [.github/workflows/clang-format-check.yml:4]()
-
-### Concurrency Control
-
-The workflow uses concurrency groups [.github/workflows/clang-format-check.yml:38-40]() to cancel in-progress runs:
-
-```yaml
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-```
-
-This ensures that pushing new commits cancels any ongoing format checks for the same branch, reducing CI resource usage.
-
-Sources: [.github/workflows/clang-format-check.yml:38-40]()
+**Sources:** [.github/workflows/clang-format-check.yml:3-4]()
 
 ---
 
-## Style Guidelines
-
-### Google C++ Style Base
-
-The M5UnitUnified project adopts the **Google C++ Style Guide** as its foundation, specified by `BasedOnStyle: Google` in [.clang-format:3](). This provides:
-
-- Consistent naming conventions
-- Clear guidelines for class structure
-- Standard comment formatting
-- Macro usage patterns
-
-The full Google C++ Style Guide is available at: https://google.github.io/styleguide/cppguide.html
-
-### Major Deviations from Google Style
+## Formatting Enforcement Pipeline
 
 ```mermaid
-graph TB
-    subgraph "Google C++ Style Defaults"
-        G1["Line Length: 80"]
-        G2["Indentation: 2 spaces"]
-        G3["Function Braces: Inline"]
-        G4["Short Functions: Allow inline"]
+flowchart TD
+    subgraph "Developer Workflow"
+        DEV["Developer<br/>Writes Code"]
+        COMMIT["git commit"]
+        PUSH["git push"]
     end
     
-    subgraph "M5UnitUnified Customizations"
-        C1["Line Length: 120"]
-        C2["Indentation: 4 spaces"]
-        C3["Function Braces: New line"]
-        C4["Short Functions: Never inline"]
+    subgraph "GitHub Actions Trigger"
+        TRIGGER["Workflow Trigger<br/>clang-format-check.yml"]
+        FILTER["Path Filter<br/>**.cpp, **.hpp, etc"]
+        MATRIX["Matrix Strategy<br/>3 parallel jobs"]
     end
     
-    G1 -.modified to.-> C1
-    G2 -.modified to.-> C2
-    G3 -.modified to.-> C3
-    G4 -.modified to.-> C4
+    subgraph "Parallel Check Jobs"
+        JOB1["Job: src/<br/>━━━━━━━━━<br/>Main library code"]
+        JOB2["Job: test/<br/>━━━━━━━━━<br/>GoogleTest suites"]
+        JOB3["Job: examples/<br/>━━━━━━━━━<br/>Arduino sketches"]
+    end
     
-    C1 --> R1["Rationale:<br/>Embedded code often has<br/>longer identifier names"]
-    C2 --> R2["Rationale:<br/>More readable for<br/>hardware abstraction layers"]
-    C3 --> R3["Rationale:<br/>Clearer separation of<br/>function definitions"]
-    C4 --> R4["Rationale:<br/>Consistency in<br/>complex component code"]
+    subgraph "Formatting Validation"
+        CHECKOUT["actions/checkout@v4<br/>Pull request HEAD"]
+        CLANG["jidicula/clang-format-action@v4.10.2<br/>━━━━━━━━━━━━━━━━━━━<br/>clang-format version 13<br/>include-regex matching"]
+        COMPARE["Compare<br/>formatted vs original"]
+    end
+    
+    subgraph "Results"
+        PASS["✓ All checks pass<br/>PR can merge"]
+        FAIL["✗ Formatting errors<br/>━━━━━━━━━━━━━<br/>Shows diff output<br/>Blocks merge"]
+    end
+    
+    DEV --> COMMIT
+    COMMIT --> PUSH
+    PUSH --> TRIGGER
+    TRIGGER --> FILTER
+    FILTER -->|"Files match pattern"| MATRIX
+    
+    MATRIX --> JOB1
+    MATRIX --> JOB2
+    MATRIX --> JOB3
+    
+    JOB1 --> CHECKOUT
+    JOB2 --> CHECKOUT
+    JOB3 --> CHECKOUT
+    
+    CHECKOUT --> CLANG
+    CLANG --> COMPARE
+    
+    COMPARE -->|"No differences"| PASS
+    COMPARE -->|"Differences found"| FAIL
+    
+    FAIL -.->|"Developer must"| FIX["Run clang-format locally<br/>Commit formatting fixes<br/>Push again"]
+    FIX -.-> PUSH
 ```
 
-**Key Style Deviations and Rationale**
+**Diagram: Automated Formatting Enforcement Flow**
 
-Sources: [.clang-format:1-168]()
+The workflow uses **concurrency control** to cancel in-progress checks when new commits are pushed to the same branch, preventing redundant validation of superseded code.
 
-### Naming Conventions
-
-The codebase follows these naming patterns (not enforced by clang-format but observable in the code):
-
-| Entity Type | Pattern | Example |
-|-------------|---------|---------|
-| **Classes** | PascalCase | `UnitUnified`, `Component`, `AdapterI2C` |
-| **Private Members** | _camelCase | `_address`, `_updated`, `_child` |
-| **Public Methods** | camelCase | `begin()`, `update()`, `inPeriodic()` |
-| **Constants** | UPPER_SNAKE_CASE | `DEFAULT_ADDRESS`, `BUFFER_SIZE` |
-| **Macros** | UPPER_SNAKE_CASE | `M5_UNIT_COMPONENT_HPP_BUILDER` |
-| **Namespaces** | lowercase | `m5`, `unit`, `types` |
-
-### Macro Alignment Example
-
-The `AlignConsecutiveMacros: true` setting [.clang-format:6]() produces vertically aligned macro definitions:
-
-```cpp
-// From component configuration patterns
-#define PERIODIC_MEASUREMENT_UNIT_CONFIG_MEMBER storedSize
-#define PERIODIC_MEASUREMENT_UNIT_CONFIG        stored_size
-
-#define DEFAULT_STORED_SIZE 16
-#define MAX_STORED_SIZE     256
-#define MIN_STORED_SIZE     1
-```
-
-Sources: [.clang-format:6]()
+**Sources:** [.github/workflows/clang-format-check.yml:38-68]()
 
 ---
 
 ## Local Development Workflow
 
-### Running clang-format Locally
+### Installing clang-format
 
-Developers should format their code before committing to avoid CI failures:
+Developers should install **clang-format version 13** locally to format code before committing:
+
+```bash
+# Ubuntu/Debian
+sudo apt-get install clang-format-13
+
+# macOS
+brew install clang-format
+
+# Verify version
+clang-format --version  # Should be 13.x.x
+```
+
+### Formatting Commands
 
 ```bash
 # Format a single file in-place
-clang-format -i path/to/file.cpp
+clang-format -i src/m5_unit_component.hpp
 
-# Format all C++ files in src/ directory
-find src/ -name "*.cpp" -o -name "*.hpp" | xargs clang-format -i
-
-# Format all files in examples/
-find examples/ -name "*.cpp" -o -name "*.ino" | xargs clang-format -i
+# Format all C++ files in a directory
+find src/ -name '*.cpp' -o -name '*.hpp' | xargs clang-format -i
 
 # Check formatting without modifying (dry-run)
-clang-format --dry-run --Werror path/to/file.cpp
+clang-format --dry-run --Werror src/m5_unit_component.hpp
+
+# Show diff of what would change
+clang-format src/m5_unit_component.hpp | diff -u src/m5_unit_component.hpp -
 ```
 
 ### IDE Integration
 
-Most IDEs support automatic clang-format integration:
+Most modern IDEs support automatic clang-format integration:
 
 **Visual Studio Code:**
-- Install "C/C++" extension by Microsoft
-- Set `"C_Cpp.clang_format_style": "file"` in settings
-- Format on save: `"editor.formatOnSave": true`
+```json
+{
+    "C_Cpp.clang_format_style": "file",
+    "C_Cpp.clang_format_path": "/usr/bin/clang-format-13",
+    "editor.formatOnSave": true
+}
+```
 
 **CLion/IntelliJ:**
 - Settings → Editor → Code Style → C/C++
+- Set scheme to "ClangFormat"
 - Enable "Enable ClangFormat"
-- Check "Format code on file save"
 
-**Vim:**
-- Use `vim-clang-format` plugin
-- Map formatting to a key: `map <C-K> :pyf clang-format.py<cr>`
-
-### Pre-commit Hooks
-
-To enforce formatting before commits, create `.git/hooks/pre-commit`:
-
-```bash
-#!/bin/bash
-# Format staged C/C++ files before commit
-for file in $(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(cpp|hpp|h|c|ino)$'); do
-    clang-format -i "$file"
-    git add "$file"
-done
-```
-
-Make executable: `chmod +x .git/hooks/pre-commit`
+The IDE will automatically detect and use [.clang-format](.clang-format:1-168)() from the repository root.
 
 ---
 
-## Format Check Failure Resolution
+## Configuration Application Hierarchy
 
 ```mermaid
-sequenceDiagram
-    participant Dev as Developer
-    participant Git as Git Repository
-    participant CI as GitHub Actions
-    participant CF as clang-format-action
-    
-    Dev->>Git: git push origin feature-branch
-    Git->>CI: Trigger clang-format-check
-    CI->>CF: Run formatting validation
-    
-    alt Files Not Formatted
-        CF->>CI: ✗ Check Failed<br/>Show diff output
-        CI->>Git: Block merge<br/>Status: Failed
-        Git->>Dev: ❌ Failure notification
+graph TB
+    subgraph "Repository Structure"
+        ROOT[".clang-format<br/>━━━━━━━━━━━━━<br/>Google base + customizations<br/>120 column limit<br/>4-space indent"]
         
-        Dev->>Dev: Run clang-format -i on files
-        Dev->>Git: git commit -m "Apply formatting"
-        Dev->>Git: git push
+        SRC["src/<br/>━━━━━━━━━━━━━<br/>M5UnitUnified.hpp<br/>m5_unit_component.hpp<br/>m5_unit_unified.hpp<br/>adapter/"]
         
-        Git->>CI: Re-trigger check
-        CI->>CF: Validate formatting
-        CF->>CI: ✓ Check Passed
-        CI->>Git: Allow merge<br/>Status: Success
-        Git->>Dev: ✅ Success notification
-    else All Files Formatted
-        CF->>CI: ✓ Check Passed
-        CI->>Git: Allow merge<br/>Status: Success
-        Git->>Dev: ✅ Success notification
+        TEST["pio_project/test/<br/>━━━━━━━━━━━━━<br/>unit_googletest.cpp<br/>component/*.cpp<br/>adapter/*.cpp"]
+        
+        EXAMPLES["examples/Basic/<br/>━━━━━━━━━━━━━<br/>Simple/*.ino<br/>ComponentOnly/*.ino<br/>SelfUpdate/*.ino"]
     end
+    
+    subgraph "CI Workflow Matrix"
+        WORKFLOW["clang-format-check.yml<br/>━━━━━━━━━━━━━━━━━<br/>Strategy: matrix.path"]
+        
+        CHECK1["Matrix Job 1<br/>━━━━━━━━━━━━━<br/>check-path: src<br/>exclude-regex: none"]
+        
+        CHECK2["Matrix Job 2<br/>━━━━━━━━━━━━━<br/>check-path: pio_project/test<br/>exclude-regex: none"]
+        
+        CHECK3["Matrix Job 3<br/>━━━━━━━━━━━━━<br/>check-path: examples/Basic<br/>exclude-regex: none"]
+    end
+    
+    subgraph "Formatting Engine"
+        ENGINE["clang-format v13<br/>━━━━━━━━━━━━━━━━━<br/>jidicula/clang-format-action"]
+        
+        REGEX["INCLUDE_REGEX<br/>━━━━━━━━━━━━━━━━━<br/>Matches: .cpp .hpp .h .c .inl .ino"]
+        
+        CONFIG_LOAD["Load .clang-format<br/>from repository root"]
+    end
+    
+    subgraph "File Processing"
+        CPP_FILES["C++ Source Files<br/>━━━━━━━━━━━━━━━━━<br/>*.cpp, *.hpp, *.h"]
+        
+        INO_FILES["Arduino Sketches<br/>━━━━━━━━━━━━━━━━━<br/>*.ino"]
+        
+        TEST_FILES["Test Source<br/>━━━━━━━━━━━━━━━━━<br/>GoogleTest suites"]
+    end
+    
+    subgraph "Validation Result"
+        DIFF["Format Diff Check<br/>━━━━━━━━━━━━━━━━━<br/>Compare original vs formatted"]
+        
+        PASS["✓ No Changes<br/>Code follows standards"]
+        
+        FAIL["✗ Differences Found<br/>━━━━━━━━━━━━━━━━━<br/>Shows formatting diff<br/>CI check fails"]
+    end
+    
+    ROOT --> SRC
+    ROOT --> TEST
+    ROOT --> EXAMPLES
+    
+    SRC --> CPP_FILES
+    TEST --> TEST_FILES
+    EXAMPLES --> INO_FILES
+    
+    WORKFLOW --> CHECK1
+    WORKFLOW --> CHECK2
+    WORKFLOW --> CHECK3
+    
+    CHECK1 --> ENGINE
+    CHECK2 --> ENGINE
+    CHECK3 --> ENGINE
+    
+    ENGINE --> REGEX
+    ENGINE --> CONFIG_LOAD
+    
+    CONFIG_LOAD --> ROOT
+    
+    REGEX --> CPP_FILES
+    REGEX --> TEST_FILES
+    REGEX --> INO_FILES
+    
+    CPP_FILES --> DIFF
+    TEST_FILES --> DIFF
+    INO_FILES --> DIFF
+    
+    DIFF -->|"No changes needed"| PASS
+    DIFF -->|"Formatting required"| FAIL
 ```
 
-**Format Check Failure and Resolution Flow**
+**Diagram: Configuration Hierarchy and Application Flow**
 
-When a format check fails:
+The [.clang-format](.clang-format:1-168)() configuration file at the repository root is automatically discovered by clang-format when processing any file in the repository tree. The CI workflow matrix ensures comprehensive coverage across all code areas while maintaining consistent formatting rules.
 
-1. **Review the diff output** in the GitHub Actions log
-2. **Identify unformatted files** from the error messages
-3. **Run clang-format locally** on the affected files
-4. **Commit and push** the formatting changes
-5. **Wait for re-check** to confirm success
+**Sources:** [.clang-format:1-168](), [.github/workflows/clang-format-check.yml:42-68]()
 
-Sources: [.github/workflows/clang-format-check.yml:1-70]()
+---
+
+## Special Configuration Notes
+
+### Disabled Sorting
+
+Two sorting features are **intentionally disabled**:
+
+```yaml
+SortIncludes: false  # Preserve include order
+SortUsingDeclarations: true  # But sort using declarations
+```
+
+**Rationale:** Arduino libraries often have order-dependent includes (e.g., `Arduino.h` must come before certain platform headers). Manual include ordering is preserved to prevent build breakage. However, `using` declarations within a scope are sorted for consistency.
+
+**Sources:** [.clang-format:139-140]()
+
+### Macro Definitions
+
+The configuration recognizes common Qt and Boost macros but does not define Arduino-specific macros like `PROGMEM` or `IRAM_ATTR`. These are typically handled correctly without special declaration.
+
+```yaml
+StatementMacros:
+  - Q_UNUSED
+  - QT_REQUIRE_VERSION
+ForEachMacros:
+  - foreach
+  - Q_FOREACH
+  - BOOST_FOREACH
+```
+
+**Sources:** [.clang-format:65-68](), [.clang-format:161-163]()
+
+### Penalty Tuning
+
+The configuration uses **penalty values** to guide line-breaking decisions:
+
+| Penalty | Value | Effect |
+|---------|-------|--------|
+| `PenaltyBreakString` | `1000` | Strongly avoid breaking strings |
+| `PenaltyExcessCharacter` | `1000000` | Extremely avoid exceeding column limit |
+| `PenaltyBreakComment` | `300` | Moderately avoid breaking comments |
+| `PenaltyReturnTypeOnItsOwnLine` | `200` | Prefer keeping return type with function |
+
+These values create a hierarchy of formatting preferences when clang-format must decide where to insert line breaks.
+
+**Sources:** [.clang-format:101-108]()
+
+---
+
+## Additional CI Standards
+
+### Arduino Library Linting
+
+Beyond code formatting, the [Arduino-Lint-Check.yml](.github/workflows/Arduino-Lint-Check.yml:1-28)() workflow validates Arduino library structure:
+
+- Library metadata (`library.properties`)
+- Directory structure compliance
+- Example sketch validity
+- Keyword definitions (`keywords.txt`)
+
+This runs with **strict compliance** mode on all pushes and pull requests to main/master branches.
+
+**Sources:** [.github/workflows/Arduino-Lint-Check.yml:1-28]()
+
+### Documentation Standards
+
+The [doxygen-gh-pages.yml](.github/workflows/doxygen-gh-pages.yml:1-27)() workflow generates API documentation using **Doxygen 1.11.0** and deploys it to GitHub Pages on each release. Code comments should follow Doxygen conventions:
+
+```cpp
+/**
+ * @brief Update sensor readings
+ * @return true if new data available, false otherwise
+ */
+bool update() override;
+```
+
+**Sources:** [.github/workflows/doxygen-gh-pages.yml:1-27]()
 
 ---
 
 ## Summary
 
-The M5UnitUnified code standards ensure consistency across:
+The M5UnitUnified code standards system provides:
 
-- **16+ unit library categories** with 40+ device implementations
-- **70+ build environments** across 14 M5Stack devices
-- **Multiple contributors** with diverse development environments
+1. **Consistent Style**: Google-based C++ style with embedded-friendly customizations (120-column, 4-space indent)
+2. **Automated Enforcement**: GitHub Actions checks on every commit across three code areas
+3. **Developer-Friendly**: Local clang-format integration with IDE support
+4. **Arduino-Aware**: Include ordering preservation and Arduino file type support
+5. **Comprehensive Coverage**: Source, tests, and examples all follow the same standards
 
-The automated enforcement through GitHub Actions ensures:
-- ✓ Every pull request meets formatting standards
-- ✓ No manual code review time spent on style issues  
-- ✓ Consistent code appearance across the entire codebase
-- ✓ Easy onboarding for new contributors with clear formatting rules
+Developers must ensure their code passes clang-format checks before pull requests can be merged. Running `clang-format -i` locally before committing prevents CI failures and speeds up the review process.
 
-The configuration strikes a balance between Google's proven style guidelines and the specific needs of embedded hardware abstraction code, prioritizing readability and maintainability.
-
-Sources: [.clang-format:1-168](), [.github/workflows/clang-format-check.yml:1-70]()
+**Sources:** [.clang-format:1-168](), [.github/workflows/clang-format-check.yml:1-70]()

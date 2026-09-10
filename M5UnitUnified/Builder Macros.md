@@ -11,705 +11,377 @@ The following files were used as context for generating this wiki page:
 - [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
 - [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
 - [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
 - [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
 - [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
 
 
-This document describes the preprocessor macros that generate boilerplate code for unit component classes derived from `Component` and `PeriodicMeasurementAdapter`. These macros significantly reduce repetitive code and enforce consistent implementation patterns across the 40+ unit types in the M5UnitUnified ecosystem.
+## Purpose and Scope
 
-For information about the Component base class architecture, see [Component System](#3.1). For details on periodic measurement functionality, see [Periodic Measurement](#10.1).
+This page documents the preprocessor macros that generate boilerplate code for classes derived from `m5::unit::Component` and `m5::unit::PeriodicMeasurementAdapter`. These macros automate the creation of required member declarations, virtual method overrides, and CRTP-specific implementations, reducing code duplication across the 40+ unit implementations in the library.
 
----
+For information about the base classes these macros support, see [Component API](#9.1). For details on periodic measurement patterns, see [Periodic Measurement](#10.1).
 
 ## Overview
 
-The M5UnitUnified library defines two primary builder macros:
+M5UnitUnified provides two code generation macros:
 
-- **`M5_UNIT_COMPONENT_HPP_BUILDER`** - Generates static members, copy/move semantics, and virtual function overrides for classes deriving from `Component`
-- **`M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER`** - Generates CRTP-required methods for classes using `PeriodicMeasurementAdapter`
+| Macro | Purpose | Target Base Class |
+|-------|---------|-------------------|
+| `M5_UNIT_COMPONENT_HPP_BUILDER` | Generates Component-derived class boilerplate | `Component` |
+| `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` | Generates periodic measurement interface implementations | `PeriodicMeasurementAdapter<Derived, MD>` |
 
-These macros ensure that all unit implementations follow the same structural pattern and satisfy base class requirements without manually duplicating code in each derived class.
+Both macros are defined in [src/M5UnitComponent.hpp:694-755]() and are designed to be placed in the class definition body of derived unit classes.
 
-Sources: [src/M5UnitComponent.hpp:692-757]()
+**Sources:** [src/M5UnitComponent.hpp:694-755]()
 
----
+## Macro Location in Class Hierarchy
+
+```mermaid
+graph TB
+    Component["Component<br/>━━━━━━━━━━<br/>Base class<br/>Virtual methods"]
+    PMA["PeriodicMeasurementAdapter&lt;Derived, MD&gt;<br/>━━━━━━━━━━<br/>CRTP interface<br/>Pure virtual methods"]
+    
+    UnitClass["UnitCO2 (example)<br/>━━━━━━━━━━<br/>M5_UNIT_COMPONENT_HPP_BUILDER<br/>M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER"]
+    
+    BUILDER1["M5_UNIT_COMPONENT_HPP_BUILDER<br/>━━━━━━━━━━<br/>Generates:<br/>- Static members<br/>- Copy/move semantics<br/>- Virtual overrides"]
+    
+    BUILDER2["M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER<br/>━━━━━━━━━━<br/>Generates:<br/>- CRTP methods<br/>- Pure virtual overrides<br/>- CircularBuffer delegation"]
+    
+    Component -.inherits.-> UnitClass
+    PMA -.inherits.-> UnitClass
+    
+    BUILDER1 -.expands in.-> UnitClass
+    BUILDER2 -.expands in.-> UnitClass
+    
+    style Component fill:#f9f9f9
+    style PMA fill:#f9f9f9
+    style UnitClass fill:#e8f5e8
+    style BUILDER1 fill:#fff5e1
+    style BUILDER2 fill:#fff5e1
+```
+
+**Sources:** [src/M5UnitComponent.hpp:37-688]()
 
 ## M5_UNIT_COMPONENT_HPP_BUILDER Macro
 
 ### Purpose
 
-This macro generates the essential boilerplate required by every class deriving from `Component`. It creates static members for device identification, enforces move-only semantics, and implements virtual functions that provide runtime polymorphism for device properties.
+`M5_UNIT_COMPONENT_HPP_BUILDER(cls, reg)` generates the standard boilerplate required for all `Component`-derived classes. This includes static member declarations, copy/move semantics control, and implementations of the three pure virtual identification methods that the `Component` base class requires.
 
-### Macro Definition
+**Sources:** [src/M5UnitComponent.hpp:694-721]()
 
-The macro is defined in [src/M5UnitComponent.hpp:694-721]():
+### Macro Signature
 
 ```cpp
-#define M5_UNIT_COMPONENT_HPP_BUILDER(cls, reg)
+M5_UNIT_COMPONENT_HPP_BUILDER(cls, reg)
 ```
 
 **Parameters:**
-- `cls` - The derived class name
-- `reg` - The default I2C address (as an 8-bit value)
+- `cls` - The derived class name (e.g., `UnitCO2`)
+- `reg` - Default I2C address for the unit (e.g., `0x61`)
 
-### Generated Code Elements
+### Generated Code Structure
 
 ```mermaid
-graph TB
+graph LR
     MACRO["M5_UNIT_COMPONENT_HPP_BUILDER<br/>(cls, reg)"]
     
-    subgraph PUBLIC["public: Section"]
-        DEFAULT["constexpr static uint8_t<br/>DEFAULT_ADDRESS{reg}"]
-        UID["static const types::uid_t uid"]
-        ATTR["static const types::attr_t attr"]
-        NAME["static const char name[]"]
-    end
+    PUBLIC["public:<br/>━━━━━━━━━━<br/>DEFAULT_ADDRESS<br/>uid, attr, name<br/>Deleted copy ops<br/>Defaulted move ops"]
     
-    subgraph DELETED["Deleted Operations"]
-        COPY_CTOR["cls(const cls&) = delete"]
-        COPY_ASSIGN["cls& operator=(const cls&)<br/>= delete"]
-    end
-    
-    subgraph DEFAULTED["Defaulted Operations"]
-        MOVE_CTOR["cls(cls&&) noexcept = default"]
-        MOVE_ASSIGN["cls& operator=(cls&&)<br/>noexcept = default"]
-    end
-    
-    subgraph PROTECTED["protected: Section"]
-        VIRT_NAME["virtual const char*<br/>unit_device_name() override"]
-        VIRT_UID["virtual types::uid_t<br/>unit_identifier() override"]
-        VIRT_ATTR["virtual types::attr_t<br/>unit_attribute() override"]
-    end
+    PROTECTED["protected:<br/>━━━━━━━━━━<br/>unit_device_name()<br/>unit_identifier()<br/>unit_attribute()"]
     
     MACRO --> PUBLIC
-    MACRO --> DELETED
-    MACRO --> DEFAULTED
     MACRO --> PROTECTED
     
-    DEFAULT -.provides.-> USAGE1["Used in component_config_t<br/>for address initialization"]
-    UID -.provides.-> USAGE2["Unique identifier for<br/>unit type detection"]
-    ATTR -.provides.-> USAGE3["Capability flags<br/>(I2C/GPIO/UART)"]
-    NAME -.provides.-> USAGE4["Human-readable<br/>device name"]
-    
-    VIRT_NAME -.returns.-> NAME
-    VIRT_UID -.returns.-> UID
-    VIRT_ATTR -.returns.-> ATTR
+    style MACRO fill:#fff5e1
+    style PUBLIC fill:#e1ffe1
+    style PROTECTED fill:#ffe1e1
 ```
 
-Sources: [src/M5UnitComponent.hpp:694-721]()
+**Sources:** [src/M5UnitComponent.hpp:694-721]()
 
 ### Generated Members Table
 
-| Member | Type | Visibility | Purpose |
-|--------|------|-----------|---------|
-| `DEFAULT_ADDRESS` | `constexpr static uint8_t` | public | Default I2C address for the device |
-| `uid` | `static const types::uid_t` | public | Unique identifier (32-bit hash) |
-| `attr` | `static const types::attr_t` | public | Attribute flags (AccessI2C, AccessGPIO, etc.) |
-| `name` | `static const char[]` | public | Device name string |
-| Copy constructor | deleted | public | Prevents copying (move-only) |
-| Copy assignment | deleted | public | Prevents copying (move-only) |
-| Move constructor | defaulted | public | Enables efficient transfer |
-| Move assignment | defaulted | public | Enables efficient transfer |
-| `unit_device_name()` | virtual override | protected | Returns `name` |
-| `unit_identifier()` | virtual override | protected | Returns `uid` |
-| `unit_attribute()` | virtual override | protected | Returns `attr` |
+| Section | Generated Code | Purpose |
+|---------|----------------|---------|
+| **Public Static** | `constexpr static uint8_t DEFAULT_ADDRESS{(reg)}` | Default I2C address constant |
+| | `static const types::uid_t uid` | Unique identifier (must be defined in .cpp) |
+| | `static const types::attr_t attr` | Attribute bits (must be defined in .cpp) |
+| | `static const char name[]` | Device name string (must be defined in .cpp) |
+| **Copy Control** | `cls(const cls&) = delete` | Prohibits copy construction |
+| | `cls& operator=(const cls&) = delete` | Prohibits copy assignment |
+| | `cls(cls&&) noexcept = default` | Allows move construction |
+| | `cls& operator=(cls&&) noexcept = default` | Allows move assignment |
+| **Protected Overrides** | `virtual const char* unit_device_name() const override` | Returns `name` |
+| | `virtual types::uid_t unit_identifier() const override` | Returns `uid` |
+| | `virtual types::attr_t unit_attribute() const override` | Returns `attr` |
 
-Sources: [src/M5UnitComponent.hpp:694-721]()
+**Sources:** [src/M5UnitComponent.hpp:694-721]()
 
-### Usage Pattern
+### Required Companion Definitions
 
-To use this macro in a derived unit class:
-
-**Step 1: Declare the class with the macro**
+The macro declares three static members that **must** be defined in the corresponding `.cpp` file:
 
 ```cpp
-class UnitExample : public Component {
-    // Place macro immediately after class declaration
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitExample, 0x48);
-    
-public:
-    explicit UnitExample(const uint8_t addr = DEFAULT_ADDRESS)
-        : Component(addr) {}
-    
-    // Other member functions...
-};
+// In the .cpp file:
+const types::uid_t UnitCO2::uid{0x12345678};
+const types::attr_t UnitCO2::attr{attribute::AccessI2C};
+const char UnitCO2::name[]{"UnitCO2"};
 ```
 
-**Step 2: Define static members in the .cpp file**
+These definitions provide the actual values returned by the virtual methods.
 
-```cpp
-const types::uid_t UnitExample::uid{0x12345678};
-const types::attr_t UnitExample::attr{types::attribute::AccessI2C};
-const char UnitExample::name[] = "UnitExample";
-```
-
-Sources: [src/M5UnitComponent.hpp:694-721](), [src/M5UnitComponent.hpp:52-58]()
-
-### Relationship with Component Base Class
-
-```mermaid
-graph TB
-    Component["Component Base Class"]
-    
-    subgraph BASE_REQ["Base Class Requirements"]
-        PURE_VIRT["Pure Virtual Functions<br/>unit_device_name()<br/>unit_identifier()<br/>unit_attribute()"]
-        STATIC_REQ["Static Member Declarations<br/>uid, attr, name"]
-        PUBLIC_API["Public API Functions<br/>deviceName(), identifier(),<br/>attribute()"]
-    end
-    
-    MACRO["M5_UNIT_COMPONENT_HPP_BUILDER"]
-    
-    subgraph GENERATED["Generated Implementations"]
-        VIRT_IMPL["Virtual Function Overrides<br/>return static members"]
-        STATIC_DEF["Static Member Definitions<br/>with correct types"]
-        MOVE_SEM["Move Semantics<br/>Deleted copy, defaulted move"]
-    end
-    
-    Derived["UnitExample<br/>(Derived Class)"]
-    
-    Component --> BASE_REQ
-    BASE_REQ -.requires.-> MACRO
-    MACRO --> GENERATED
-    GENERATED --> Derived
-    
-    PUBLIC_API -.calls.-> PURE_VIRT
-    PURE_VIRT -.implemented by.-> VIRT_IMPL
-```
-
-The base class `Component` declares pure virtual functions [src/M5UnitComponent.hpp:514-516]() that must be overridden by derived classes. The macro generates these overrides, which simply return the static member values. The public API functions like `deviceName()` [src/M5UnitComponent.hpp:117-120]() delegate to these virtual functions, enabling polymorphic access to device information.
-
-Sources: [src/M5UnitComponent.hpp:52-58](), [src/M5UnitComponent.hpp:514-520](), [src/M5UnitComponent.hpp:117-130]()
-
-### Move-Only Semantics Enforcement
-
-The macro explicitly deletes copy operations and defaults move operations [src/M5UnitComponent.hpp:701-707](). This enforces the library's design principle that components are non-copyable resources:
-
-**Rationale:**
-- Components manage hardware communication adapters (`std::shared_ptr<Adapter>`)
-- Copying would create ambiguous ownership of hardware resources
-- Components participate in parent-child linked lists with raw pointers
-- Moving is safe as it transfers ownership and nullifies the source
-
-The base class `Component` also declares move operations as default [src/M5UnitComponent.hpp:67-68](), and the macro ensures derived classes maintain this semantic.
-
-Sources: [src/M5UnitComponent.hpp:60-76](), [src/M5UnitComponent.hpp:701-707]()
-
----
+**Sources:** [src/M5UnitComponent.hpp:20-22](), [src/M5UnitComponent.cpp:20-22]()
 
 ## M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER Macro
 
 ### Purpose
 
-This macro generates the implementation details required by the CRTP pattern used in `PeriodicMeasurementAdapter`. It provides concrete implementations of pure virtual functions that manage the circular buffer of periodic measurement data stored in derived classes.
+`M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(cls, md)` generates the implementation code required for classes using the CRTP-based `PeriodicMeasurementAdapter<Derived, MD>` interface. This macro bridges the generic adapter interface with the unit's specific `CircularBuffer<MD>` data storage.
 
-### Macro Definition
+**Sources:** [src/M5UnitComponent.hpp:724-755](), [src/M5UnitComponent.hpp:607-687]()
 
-The macro is defined in [src/M5UnitComponent.hpp:724-755]():
+### Macro Signature
 
 ```cpp
-#define M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(cls, md)
+M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(cls, md)
 ```
 
 **Parameters:**
-- `cls` - The derived class name
-- `md` - The measurement data type (struct containing sensor readings)
+- `cls` - The derived class name (e.g., `UnitSCD40`)
+- `md` - The measurement data structure type (e.g., `UnitSCD40::Data`)
 
-### CRTP Architecture
+### CRTP Integration Pattern
 
 ```mermaid
 graph TB
-    CRTP["PeriodicMeasurementAdapter<Derived, MD><br/>CRTP Base Class"]
+    PMA["PeriodicMeasurementAdapter&lt;UnitSCD40, Data&gt;<br/>━━━━━━━━━━<br/>CRTP Base<br/>Calls static_cast&lt;Derived*&gt;(this)"]
     
-    subgraph CRTP_INTERFACE["CRTP Public Interface"]
-        START["startPeriodicMeasurement()<br/>calls start_periodic_measurement()"]
-        STOP["stopPeriodicMeasurement()<br/>calls stop_periodic_measurement()"]
-        OLDEST["oldest()<br/>calls oldest_periodic_data()"]
-        LATEST["latest()<br/>calls latest_periodic_data()"]
-        AVAIL["available(), empty(), full()<br/>call virtual functions"]
-    end
+    UnitSCD40["UnitSCD40<br/>━━━━━━━━━━<br/>public Component<br/>public PeriodicMeasurementAdapter&lt;UnitSCD40, Data&gt;"]
     
-    subgraph PURE_VIRT["Pure Virtual Functions"]
-        V_AVAIL["available_periodic_measurement_data()"]
-        V_EMPTY["empty_periodic_measurement_data()"]
-        V_FULL["full_periodic_measurement_data()"]
-        V_DISCARD["discard_periodic_measurement_data()"]
-        V_FLUSH["flush_periodic_measurement_data()"]
-    end
+    BUILDER["M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER<br/>(UnitSCD40, Data)<br/>━━━━━━━━━━<br/>friend class PeriodicMeasurementAdapter&lt;UnitSCD40, Data&gt;<br/>oldest_periodic_data() - Called by oldest()<br/>latest_periodic_data() - Called by latest()<br/>Pure virtual overrides"]
     
-    MACRO["M5_UNIT_COMPONENT_PERIODIC_<br/>MEASUREMENT_ADAPTER_<br/>HPP_BUILDER(cls, md)"]
+    DATA["std::unique_ptr&lt;CircularBuffer&lt;Data&gt;&gt; _data<br/>━━━━━━━━━━<br/>Must be declared in UnitSCD40<br/>Stores measurement history"]
     
-    subgraph GENERATED["Generated Code"]
-        FRIEND["friend class<br/>PeriodicMeasurementAdapter<cls, md>"]
-        IMPL_OLD["oldest_periodic_data() const"]
-        IMPL_LAT["latest_periodic_data() const"]
-        OVERRIDE["Override pure virtuals<br/>delegate to _data member"]
-    end
+    PMA -.CRTP inherits.-> UnitSCD40
+    BUILDER -.expands in.-> UnitSCD40
+    DATA -.used by.-> BUILDER
     
-    DERIVED["UnitExample<br/>public Component,<br/>public PeriodicMeasurementAdapter<br/><UnitExample, MeasurementData>"]
+    PMA -.calls.-> BUILDER
     
-    subgraph DERIVED_REQ["Derived Class Requirements"]
-        DATA_BUF["std::unique_ptr<<br/>CircularBuffer<MD>> _data"]
-        START_IMPL["start_periodic_measurement()"]
-        STOP_IMPL["stop_periodic_measurement()"]
-    end
-    
-    CRTP --> CRTP_INTERFACE
-    CRTP --> PURE_VIRT
-    CRTP -.requires.-> MACRO
-    MACRO --> GENERATED
-    GENERATED --> DERIVED
-    DERIVED --> DERIVED_REQ
-    
-    CRTP_INTERFACE -.static_cast.-> IMPL_OLD
-    CRTP_INTERFACE -.static_cast.-> IMPL_LAT
-    PURE_VIRT -.overridden by.-> OVERRIDE
+    style PMA fill:#f9f9f9
+    style UnitSCD40 fill:#e8f5e8
+    style BUILDER fill:#fff5e1
+    style DATA fill:#e1f5ff
 ```
 
-The CRTP (Curiously Recurring Template Pattern) allows the base class `PeriodicMeasurementAdapter` to call methods in the derived class at compile-time through `static_cast<Derived*>(this)` [src/M5UnitComponent.hpp:622](), [src/M5UnitComponent.hpp:658](), [src/M5UnitComponent.hpp:662](). This achieves polymorphism without virtual function overhead.
+**Sources:** [src/M5UnitComponent.hpp:607-687](), [src/M5UnitComponent.hpp:724-755]()
 
-Sources: [src/M5UnitComponent.hpp:607-687](), [src/M5UnitComponent.hpp:724-755]()
+### Generated Methods Table
 
-### Generated Code Elements
+| Method | Access | Return Type | Implementation | Purpose |
+|--------|--------|-------------|----------------|---------|
+| `oldest_periodic_data()` | `protected` | `md` | `!_data->empty() ? _data->front().value() : md{}` | CRTP requirement: returns oldest data |
+| `latest_periodic_data()` | `protected` | `md` | `!_data->empty() ? _data->back().value() : md{}` | CRTP requirement: returns latest data |
+| `available_periodic_measurement_data()` | `protected virtual` | `size_t` | `_data->size()` | Override: count of stored measurements |
+| `empty_periodic_measurement_data()` | `protected virtual` | `bool` | `_data->empty()` | Override: is buffer empty |
+| `full_periodic_measurement_data()` | `protected virtual` | `bool` | `_data->full()` | Override: is buffer full |
+| `discard_periodic_measurement_data()` | `protected virtual` | `void` | `_data->pop_front()` | Override: remove oldest |
+| `flush_periodic_measurement_data()` | `protected virtual` | `void` | `_data->clear()` | Override: clear all |
 
-The macro generates implementations in the **protected** section [src/M5UnitComponent.hpp:725]():
+**Sources:** [src/M5UnitComponent.hpp:724-755]()
 
-| Generated Member | Purpose |
-|-----------------|---------|
-| `friend class PeriodicMeasurementAdapter<cls, md>` | Allows CRTP base to access protected members |
-| `oldest_periodic_data() const` | Returns front element from `_data` buffer |
-| `latest_periodic_data() const` | Returns back element from `_data` buffer |
-| `available_periodic_measurement_data() override` | Returns `_data->size()` |
-| `empty_periodic_measurement_data() override` | Returns `_data->empty()` |
-| `full_periodic_measurement_data() override` | Returns `_data->full()` |
-| `discard_periodic_measurement_data() override` | Calls `_data->pop_front()` |
-| `flush_periodic_measurement_data() override` | Calls `_data->clear()` |
+### Required Member Declaration
 
-All generated functions delegate to a `_data` member that **must be declared** in the derived class as:
-
-```cpp
-std::unique_ptr<m5::container::CircularBuffer<MeasurementData>> _data;
-```
-
-Sources: [src/M5UnitComponent.hpp:724-755]()
-
-### Usage Pattern
-
-**Step 1: Define measurement data structure**
+The macro assumes the derived class declares a `_data` member:
 
 ```cpp
-struct MeasurementData {
-    float temperature;
-    float humidity;
-    types::elapsed_time_t timestamp;
+class UnitSCD40 : public Component, 
+                  public PeriodicMeasurementAdapter<UnitSCD40, Data> {
+    // ... macro invocation here ...
+private:
+    std::unique_ptr<m5::container::CircularBuffer<Data>> _data{};
 };
 ```
 
-**Step 2: Declare class with multiple inheritance**
+The macro generates all methods that delegate to this `_data` buffer.
 
-```cpp
-class UnitEnvironment 
-    : public Component
-    , public PeriodicMeasurementAdapter<UnitEnvironment, MeasurementData>
-{
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitEnvironment, 0x44);
-    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(
-        UnitEnvironment, MeasurementData);
+**Sources:** [src/M5UnitComponent.hpp:602]()
 
-protected:
-    // REQUIRED: Circular buffer for periodic data
-    std::unique_ptr<m5::container::CircularBuffer<MeasurementData>> _data;
+## Complete Usage Pattern
 
-    // REQUIRED: Implement these functions
-    bool start_periodic_measurement();
-    bool stop_periodic_measurement();
+### Typical Unit Class Structure
 
-public:
-    explicit UnitEnvironment(const uint8_t addr = DEFAULT_ADDRESS)
-        : Component(addr) {}
+```mermaid
+graph TD
+    CLASS_DECL["Class Declaration<br/>━━━━━━━━━━<br/>class UnitExample"]
     
-    bool begin() override {
-        // Initialize buffer with stored_size from component_config
-        _data.reset(new m5::container::CircularBuffer<MeasurementData>(
-            stored_size()));
-        return true;
-    }
-};
+    INHERITANCE["Inheritance<br/>━━━━━━━━━━<br/>: public Component<br/>: public PeriodicMeasurementAdapter&lt;UnitExample, Data&gt;"]
+    
+    BUILDER1_INVOKE["M5_UNIT_COMPONENT_HPP_BUILDER<br/>(UnitExample, 0x62)"]
+    
+    BUILDER2_INVOKE["M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER<br/>(UnitExample, Data)"]
+    
+    CUSTOM_PUBLIC["public:<br/>━━━━━━━━━━<br/>Constructor<br/>begin()<br/>update()<br/>startPeriodicMeasurement()"]
+    
+    CUSTOM_PRIVATE["private:<br/>━━━━━━━━━━<br/>std::unique_ptr&lt;CircularBuffer&lt;Data&gt;&gt; _data{}"]
+    
+    CPP_DEFS["In .cpp file:<br/>━━━━━━━━━━<br/>const types::uid_t uid<br/>const types::attr_t attr<br/>const char name[]"]
+    
+    CLASS_DECL --> INHERITANCE
+    INHERITANCE --> BUILDER1_INVOKE
+    BUILDER1_INVOKE --> BUILDER2_INVOKE
+    BUILDER2_INVOKE --> CUSTOM_PUBLIC
+    CUSTOM_PUBLIC --> CUSTOM_PRIVATE
+    CUSTOM_PRIVATE --> CPP_DEFS
+    
+    style CLASS_DECL fill:#e8f5e8
+    style INHERITANCE fill:#f9f9f9
+    style BUILDER1_INVOKE fill:#fff5e1
+    style BUILDER2_INVOKE fill:#fff5e1
+    style CUSTOM_PUBLIC fill:#e1f5ff
+    style CUSTOM_PRIVATE fill:#e1f5ff
+    style CPP_DEFS fill:#ffe1e1
 ```
 
-**Step 3: Use public interface from PeriodicMeasurementAdapter**
+**Sources:** [src/M5UnitComponent.hpp:37-688]()
 
-```cpp
-UnitEnvironment env;
-env.component_config({.stored_size = 10});
-env.begin();
-
-env.startPeriodicMeasurement();
-// ... measurements accumulate in _data buffer ...
-
-if (!env.empty()) {
-    auto data = env.latest();
-    Serial.printf("Temp: %.2f, Humidity: %.2f\n", 
-                  data.temperature, data.humidity);
-}
-
-size_t count = env.available();  // How many measurements stored
-env.discard();  // Remove oldest
-env.flush();    // Clear all
-```
-
-Sources: [src/M5UnitComponent.hpp:607-687](), [src/M5UnitComponent.hpp:724-755]()
-
-### Data Flow in Periodic Measurement
+### Method Call Flow Through Macros
 
 ```mermaid
 sequenceDiagram
-    participant User
-    participant Adapter as "PeriodicMeasurementAdapter<br/>(CRTP Base)"
-    participant Derived as "UnitEnvironment<br/>(Derived)"
-    participant Buffer as "CircularBuffer<MD><br/>(_data member)"
+    participant User as "User Code"
+    participant PMA as "PeriodicMeasurementAdapter"
+    participant Macro as "Macro-Generated Methods"
+    participant Buffer as "CircularBuffer<MD>"
     
-    rect rgb(240, 240, 240)
-        Note over User,Buffer: Initialization Phase
-        User->>Derived: component_config({stored_size=10})
-        User->>Derived: begin()
-        Derived->>Buffer: new CircularBuffer(10)
-    end
+    User->>PMA: oldest()
+    Note over PMA: CRTP: static_cast<Derived*>(this)
+    PMA->>Macro: oldest_periodic_data()
+    Macro->>Buffer: empty() ?
+    Buffer-->>Macro: false
+    Macro->>Buffer: front().value()
+    Buffer-->>Macro: Data
+    Macro-->>PMA: Data
+    PMA-->>User: Data
     
-    rect rgb(240, 240, 240)
-        Note over User,Buffer: Start Measurement
-        User->>Adapter: startPeriodicMeasurement()
-        Adapter->>Derived: static_cast, call<br/>start_periodic_measurement()
-        Note over Derived: Configure sensor,<br/>set _periodic=true
-    end
+    User->>PMA: available()
+    PMA->>Macro: available_periodic_measurement_data()
+    Macro->>Buffer: size()
+    Buffer-->>Macro: 5
+    Macro-->>PMA: 5
+    PMA-->>User: 5
     
-    rect rgb(240, 240, 240)
-        Note over User,Buffer: Update Cycle (repeated)
-        User->>Derived: update()
-        Note over Derived: Read sensor data
-        Derived->>Buffer: push_back(measurement)
-        Note over Buffer: Overwrites oldest<br/>when full
-        Derived->>Derived: Set _updated=true
-    end
-    
-    rect rgb(240, 240, 240)
-        Note over User,Buffer: Data Retrieval
-        User->>Adapter: latest()
-        Adapter->>Derived: static_cast, call<br/>latest_periodic_data()
-        Derived->>Buffer: back().value()
-        Buffer-->>Derived: MeasurementData
-        Derived-->>Adapter: MeasurementData
-        Adapter-->>User: MeasurementData
-    end
-    
-    rect rgb(240, 240, 240)
-        Note over User,Buffer: Buffer Management
-        User->>Adapter: available()
-        Adapter->>Derived: available_periodic_measurement_data()
-        Derived->>Buffer: size()
-        Buffer-->>User: count
-        
-        User->>Adapter: discard()
-        Adapter->>Derived: discard_periodic_measurement_data()
-        Derived->>Buffer: pop_front()
-    end
+    User->>PMA: flush()
+    PMA->>Macro: flush_periodic_measurement_data()
+    Macro->>Buffer: clear()
+    Buffer-->>Macro: void
 ```
 
-The macro-generated overrides provide type-safe access to the `_data` buffer. Empty buffer checks [src/M5UnitComponent.hpp:730](), [src/M5UnitComponent.hpp:734]() prevent undefined behavior when accessing `front()` or `back()`.
+**Sources:** [src/M5UnitComponent.hpp:607-687](), [src/M5UnitComponent.hpp:724-755]()
 
-Sources: [src/M5UnitComponent.hpp:724-755]()
+## Interaction with Component Base Class
 
-### Interaction with Component Lifecycle
-
-The `stored_size` configuration parameter from `component_config_t` [src/M5UnitComponent.hpp:45]() determines the circular buffer capacity:
+### Virtual Method Override Chain
 
 ```mermaid
-graph LR
-    CONFIG["component_config_t<br/>{stored_size = 20}"]
-    SETTER["component_config(cfg)"]
-    GETTER["stored_size()"]
-    BEGIN["begin() override"]
-    BUFFER["_data.reset(<br/>new CircularBuffer<br/>(stored_size))"]
+graph TB
+    Base["Component base class<br/>━━━━━━━━━━<br/>Pure virtual methods:<br/>unit_device_name()<br/>unit_identifier()<br/>unit_attribute()"]
     
-    CONFIG --> SETTER
-    SETTER -.stores.-> INTERNAL["_component_cfg"]
-    INTERNAL --> GETTER
-    BEGIN --> GETTER
-    GETTER --> BUFFER
+    Macro["M5_UNIT_COMPONENT_HPP_BUILDER<br/>━━━━━━━━━━<br/>Implements overrides<br/>Returns static members"]
     
-    BUFFER -.capacity.-> CIRCULAR["Fixed-size ring buffer<br/>overwrites oldest"]
+    Static["Static member definitions<br/>━━━━━━━━━━<br/>In .cpp file:<br/>const types::uid_t uid{}<br/>const types::attr_t attr{}<br/>const char name[]"]
+    
+    Public["Public API methods<br/>━━━━━━━━━━<br/>deviceName() → unit_device_name()<br/>identifier() → unit_identifier()<br/>attribute() → unit_attribute()"]
+    
+    Base -.requires overrides.-> Macro
+    Macro -.references.-> Static
+    Public -.calls.-> Macro
+    
+    style Base fill:#f9f9f9
+    style Macro fill:#fff5e1
+    style Static fill:#ffe1e1
+    style Public fill:#e1f5ff
 ```
 
-The derived class's `begin()` function should call `stored_size()` [src/M5UnitComponent.hpp:537-540]() to retrieve the configured buffer size when initializing `_data`.
+The `Component` base class declares public inline methods that delegate to protected virtual methods:
 
-Sources: [src/M5UnitComponent.hpp:41-50](), [src/M5UnitComponent.hpp:537-540]()
+- `deviceName()` → `unit_device_name()` [src/M5UnitComponent.hpp:119-122]()
+- `identifier()` → `unit_identifier()` [src/M5UnitComponent.hpp:124-127]()
+- `attribute()` → `unit_attribute()` [src/M5UnitComponent.hpp:129-132]()
 
----
+The macro generates the protected virtual overrides, which return the static members defined in the .cpp file.
 
-## Macro Expansion Examples
-
-### Before and After Comparison
-
-**Without Macros (Manual Implementation):**
-
-```cpp
-class UnitSCD40 : public Component {
-public:
-    constexpr static uint8_t DEFAULT_ADDRESS{0x62};
-    static const types::uid_t uid;
-    static const types::attr_t attr;
-    static const char name[];
-    
-    UnitSCD40(const UnitSCD40&) = delete;
-    UnitSCD40& operator=(const UnitSCD40&) = delete;
-    UnitSCD40(UnitSCD40&&) noexcept = default;
-    UnitSCD40& operator=(UnitSCD40&&) noexcept = default;
-
-protected:
-    inline virtual const char* unit_device_name() const override {
-        return name;
-    }
-    inline virtual types::uid_t unit_identifier() const override {
-        return uid;
-    }
-    inline virtual types::attr_t unit_attribute() const override {
-        return attr;
-    }
-    
-    // ... rest of class implementation ...
-};
-```
-
-**With Macros (Compact Implementation):**
-
-```cpp
-class UnitSCD40 : public Component {
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitSCD40, 0x62);
-
-    // ... rest of class implementation ...
-};
-```
-
-The macro reduces **21 lines** of boilerplate to a **single line**, maintaining identical functionality while preventing copy-paste errors across 40+ unit types.
-
-Sources: [src/M5UnitComponent.hpp:694-721]()
-
-### Full Example with Both Macros
-
-```cpp
-// Header file
-class UnitCO2 
-    : public Component
-    , public PeriodicMeasurementAdapter<UnitCO2, CO2Data>
-{
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitCO2, 0x62);
-    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(
-        UnitCO2, CO2Data);
-
-protected:
-    std::unique_ptr<m5::container::CircularBuffer<CO2Data>> _data;
-    
-    bool start_periodic_measurement(uint16_t interval_ms);
-    bool stop_periodic_measurement();
-
-public:
-    explicit UnitCO2(const uint8_t addr = DEFAULT_ADDRESS);
-    
-    bool begin() override;
-    void update(const bool force = false) override;
-};
-
-// Implementation file
-const types::uid_t UnitCO2::uid{0x9FA63A9F};  // Unique hash
-const types::attr_t UnitCO2::attr{types::attribute::AccessI2C};
-const char UnitCO2::name[] = "UnitCO2";
-```
-
-This compact declaration produces a fully-functional unit class with:
-- Static device identification
-- Move-only semantics
-- Virtual function overrides
-- Periodic measurement buffer management
-- CRTP-based compile-time polymorphism
-
-Sources: [src/M5UnitComponent.hpp:694-721](), [src/M5UnitComponent.hpp:724-755]()
-
----
+**Sources:** [src/M5UnitComponent.hpp:119-132](), [src/M5UnitComponent.hpp:514-524](), [src/M5UnitComponent.hpp:694-721]()
 
 ## Design Rationale
 
-### Why Preprocessor Macros?
+### Motivation for Code Generation
 
-The M5UnitUnified library chose preprocessor macros over alternatives for several reasons:
+| Problem | Solution via Macros |
+|---------|---------------------|
+| **Repetitive Declarations** | Each of 40+ units needs identical static member declarations | `M5_UNIT_COMPONENT_HPP_BUILDER` generates all at once |
+| **Virtual Override Boilerplate** | Three virtual methods with trivial implementations per unit | Macro generates identical override patterns |
+| **CRTP Complexity** | PeriodicMeasurementAdapter requires 7 methods with similar structure | `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` generates all |
+| **Type Safety** | Each unit has different measurement data types | Macros are parameterized by type (`md`) |
+| **Consistency** | Copy/move semantics must be uniform across units | Macro enforces `delete` copy, `default` move |
+| **Maintenance** | Changes to boilerplate pattern affect 40+ files | Single macro definition point |
 
-| Alternative | Limitation |
-|------------|-----------|
-| **Inheritance** | Cannot inject static members or control copy/move semantics of derived classes |
-| **Templates** | Cannot generate different member names (`uid`, `attr`, `name`) or control visibility sections |
-| **Code Generation** | Adds build complexity and requires external tooling |
-| **Manual Copy-Paste** | Error-prone across 40+ unit types; difficult to maintain consistency |
+**Sources:** [src/M5UnitComponent.hpp:694-755]()
 
-Macros provide compile-time code injection that can:
-- Declare static members with specific names and types
-- Control access specifiers (public/protected sections)
-- Delete and default special member functions
-- Generate inline function implementations
+### Alternative Approaches Not Used
 
-The trade-off is reduced debugger visibility into macro-generated code, but this is acceptable for well-defined boilerplate patterns.
-
-Sources: [src/M5UnitComponent.hpp:692-757]()
-
-### Consistency Across Unit Ecosystem
-
-The test validation suite [test/embedded/unit_unified_test.cpp]() verifies that all registered units properly define `DEFAULT_ADDRESS`, `uid`, `attr`, and `name` static members. Using macros ensures:
-
-- **Uniform Structure**: All 40+ units follow identical patterns
-- **Compiler Enforcement**: Missing implementations cause compile errors
-- **Reduced Maintenance**: Updates to base requirements propagate automatically
-- **Type Safety**: Virtual function signatures match exactly
-
-Sources: [src/M5UnitComponent.hpp:692-757]()
-
----
-
-## Common Pitfalls and Solutions
-
-### Missing Static Member Definitions
-
-**Problem:** Using the macro but forgetting to define static members in the .cpp file.
-
-```cpp
-// header.hpp - CORRECT
-class UnitExample : public Component {
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitExample, 0x48);
-};
-
-// impl.cpp - MISSING DEFINITIONS (linker error!)
-// const types::uid_t UnitExample::uid{...};  // FORGOT THIS
-// const types::attr_t UnitExample::attr{...}; // FORGOT THIS
-// const char UnitExample::name[] = "...";     // FORGOT THIS
-```
-
-**Error:** Linker error: "undefined reference to `UnitExample::uid`"
-
-**Solution:** Always define all three static members in the implementation file:
-
-```cpp
-// impl.cpp - CORRECT
-const types::uid_t UnitExample::uid{0x12345678};
-const types::attr_t UnitExample::attr{types::attribute::AccessI2C};
-const char UnitExample::name[] = "UnitExample";
-```
-
-Sources: [src/M5UnitComponent.hpp:694-721]()
-
-### Missing _data Member for Periodic Measurement
-
-**Problem:** Using `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` without declaring the required `_data` member.
-
-```cpp
-class UnitSensor 
-    : public Component
-    , public PeriodicMeasurementAdapter<UnitSensor, SensorData>
-{
-    M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER(
-        UnitSensor, SensorData);
+```mermaid
+graph TB
+    PROBLEM["Problem: Reduce Boilerplate"]
     
-    // MISSING: std::unique_ptr<m5::container::CircularBuffer<SensorData>> _data;
-};
+    ALT1["Templates<br/>━━━━━━━━━━<br/>✗ Can't template virtual methods<br/>✗ Can't parameterize static members<br/>✗ CRTP already used"]
+    
+    ALT2["Code Generator Script<br/>━━━━━━━━━━<br/>✗ Build complexity<br/>✗ Separate tool maintenance<br/>✗ IDE integration issues"]
+    
+    ALT3["Multiple Inheritance Helpers<br/>━━━━━━━━━━<br/>✗ Diamond problem<br/>✗ Virtual inheritance overhead<br/>✗ Static member conflicts"]
+    
+    CHOSEN["Preprocessor Macros<br/>━━━━━━━━━━<br/>✓ C++ native feature<br/>✓ Zero runtime cost<br/>✓ IDE expansion support<br/>✓ No build tools required"]
+    
+    PROBLEM --> ALT1
+    PROBLEM --> ALT2
+    PROBLEM --> ALT3
+    PROBLEM --> CHOSEN
+    
+    style PROBLEM fill:#f9f9f9
+    style ALT1 fill:#ffe1e1
+    style ALT2 fill:#ffe1e1
+    style ALT3 fill:#ffe1e1
+    style CHOSEN fill:#e1ffe1
 ```
 
-**Error:** Compile error: "`_data` was not declared in this scope"
+**Sources:** [src/M5UnitComponent.hpp:694-755]()
 
-**Solution:** Declare `_data` in the protected section [src/M5UnitComponent.hpp:602](). The comment at line 602 explicitly warns: "MUST ADD std::unique_ptr<m5::container::CircularBuffer<MD>> _data{} in Derived class".
+### Macro Limitations and Constraints
 
-Sources: [src/M5UnitComponent.hpp:602](), [src/M5UnitComponent.hpp:724-755]()
+| Limitation | Impact | Mitigation |
+|------------|--------|------------|
+| **No Type Checking** | Errors only at expansion site | Clear documentation required |
+| **Debugger Unfriendly** | Stack traces show macro line | Modern debuggers expand macros |
+| **Name Collision Risk** | `cls` and `reg` parameters could conflict | Use distinctive parameter names |
+| **Fixed Generation Pattern** | Can't customize without editing macro | Acceptable for uniform requirements |
+| **Opaque to Static Analysis** | Some tools don't expand macros | Header comment documents generated code |
 
-### Incorrect Macro Placement
-
-**Problem:** Placing macros outside the class body or in wrong access sections.
-
-```cpp
-class UnitExample : public Component {
-public:
-    // ...
-};
-
-// WRONG: Macro outside class body
-M5_UNIT_COMPONENT_HPP_BUILDER(UnitExample, 0x48);
-```
-
-**Solution:** Place macros immediately after the class declaration opening brace, before any other members:
-
-```cpp
-class UnitExample : public Component {
-    M5_UNIT_COMPONENT_HPP_BUILDER(UnitExample, 0x48);  // CORRECT
-public:
-    // ...
-};
-```
-
-The macro internally handles access specifier changes using `public:` and `protected:` labels [src/M5UnitComponent.hpp:695](), [src/M5UnitComponent.hpp:709]().
-
-Sources: [src/M5UnitComponent.hpp:694-721]()
-
----
-
-## Testing and Validation
-
-### Component Validation Tests
-
-The embedded test suite validates macro-generated members [test/embedded/unit_unified_test.cpp]():
-
-**Checks Performed:**
-1. `DEFAULT_ADDRESS` is constexpr and accessible
-2. `uid` is unique across all registered units
-3. `attr` correctly indicates protocol capabilities
-4. `name` is non-empty and unique
-5. Move operations work correctly (copy operations are deleted)
-
-These tests ensure that all units using the builder macros conform to the required interface contracts.
-
-Sources: [src/M5UnitComponent.hpp:694-721]()
-
-### Macro Hygiene
-
-The macros follow best practices for C++ preprocessor hygiene:
-
-- **No semicolon after macro definition** - Users add the semicolon when using
-- **No macro name conflicts** - Uses M5-specific prefix and descriptive names
-- **No macro parameter side effects** - Parameters used as identifiers only
-- **Protected section isolation** - Virtual overrides in protected prevent misuse
-
-The `@cond 0` and `@endcond` markers [src/M5UnitComponent.hpp:693](), [src/M5UnitComponent.hpp:757]() hide macros from Doxygen documentation to reduce visual clutter while preserving generated documentation for derived classes.
-
-Sources: [src/M5UnitComponent.hpp:692-757]()
-
----
+**Sources:** [src/M5UnitComponent.hpp:693](), [src/M5UnitComponent.hpp:723]()
 
 ## Summary
 
-The builder macros provide essential infrastructure for the M5UnitUnified library:
+The two builder macros provide essential code generation services:
 
-| Macro | Purpose | Generated Elements |
-|-------|---------|-------------------|
-| `M5_UNIT_COMPONENT_HPP_BUILDER` | Core unit boilerplate | Static identification, move semantics, virtual overrides |
-| `M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER` | Periodic measurement | CRTP implementations, buffer access methods |
+1. **`M5_UNIT_COMPONENT_HPP_BUILDER`**: Generates 8 declarations and 3 virtual method overrides for basic Component identity
+2. **`M5_UNIT_COMPONENT_PERIODIC_MEASUREMENT_ADAPTER_HPP_BUILDER`**: Generates 7 method implementations for CRTP-based periodic measurement
 
-**Key Benefits:**
-- Reduces 20+ lines of boilerplate to 1-2 lines per unit
-- Enforces consistent interface across 40+ unit types
-- Prevents common implementation errors
-- Simplifies maintenance and updates
-- Enables compile-time polymorphism via CRTP
+Together, these macros eliminate approximately 30-40 lines of boilerplate per unit class, ensuring consistency across the library while maintaining compile-time type safety and zero runtime overhead.
 
-**Usage Requirements:**
-- Place macros at the start of class body
-- Define static members in .cpp file
-- Declare `_data` buffer for periodic measurement units
-- Initialize buffer in `begin()` using `stored_size()`
-
-Sources: [src/M5UnitComponent.hpp:692-757]()
+**Sources:** [src/M5UnitComponent.hpp:694-755]()

@@ -2,7 +2,7 @@ import asyncio
 import os
 import re
 from mcp import ClientSession
-from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamable_http_client
 
 # 需要处理的仓库列表
 REPOS = [
@@ -26,37 +26,44 @@ async def save_wiki_content(repo_name, content_list):
     for item in content_list:
         if item.type == 'text':
             full_text = item.text
-            lines = full_text.splitlines()
-            if not lines: continue
+            page_matches = list(re.finditer(r'(?m)^# Page:\s*(.+?)\s*$', full_text))
+            if not page_matches:
+                continue
 
-            # 2. 提取页面名称
-            page_name_match = re.search(r'# Page:\s*(.*)', lines[0])
-            if page_name_match:
-                page_name = page_name_match.group(1).strip()
-                
-                # 3. 构造新的内容（第一行：仓库名 页面名）
+            # Streamable HTTP returns all pages in one text block. Split them
+            # before writing so each page keeps the repository's file layout.
+            for index, page_match in enumerate(page_matches):
+                page_name = page_match.group(1).strip()
+                body_start = page_match.end()
+                body_end = (
+                    page_matches[index + 1].start()
+                    if index + 1 < len(page_matches)
+                    else len(full_text)
+                )
+                page_body = full_text[body_start:body_end]
+                page_body = re.sub(r'\n\s*---\s*$', '', page_body).strip()
+
                 new_first_line = f"{repo_name} {page_name}"
-                new_content = new_first_line + "\n" + "\n".join(lines[1:])
-                
-                # 4. 生成合法文件名并保存
+                new_content = new_first_line + "\n\n" + page_body + "\n"
+
                 safe_page_name = re.sub(r'[\\/*?:"<>|]', "_", page_name)
                 file_path = os.path.join(repo_name, f"{safe_page_name}.md")
-                
+
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write(new_content)
                 count += 1
     
-    print(f"  └─ 完成！已保存 {count} 个页面到目录: {repo_name}")
+    print(f"[OK] Saved {count} pages to: {repo_name}")
 
 async def run_batch_process():
-    url = "https://mcp.deepwiki.com/sse" 
+    url = "https://mcp.deepwiki.com/mcp"
     
-    print(f"🚀 正在连接 MCP 服务器...")
+    print("[INFO] Connecting to MCP server...")
     
-    async with sse_client(url) as (read_stream, write_stream):
+    async with streamable_http_client(url) as (read_stream, write_stream, _):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
-            print("✅ 连接已初始化\n")
+            print("[OK] MCP session initialized\n")
 
             for repo in REPOS:
                 full_repo_path = f"m5stack/{repo}"
@@ -69,18 +76,18 @@ async def run_batch_process():
                     if hasattr(result, 'content'):
                         await save_wiki_content(repo, result.content)
                     else:
-                        print(f"  ⚠️  仓库 {repo} 未返回内容或结构异常")
+                        print(f"[WARN] Repository {repo} returned no usable content")
                         
                 except Exception as e:
-                    print(f"  ❌ 处理 {repo} 时发生错误: {e}")
+                    print(f"[FAIL] Error processing {repo}: {e}")
                 
                 # 适当延迟，避免请求过快
                 await asyncio.sleep(1)
 
-    print("\n✨ 所有任务处理完毕！")
+    print("\n[OK] All tasks completed.")
 
 if __name__ == "__main__":
     try:
         asyncio.run(run_batch_process())
     except KeyboardInterrupt:
-        print("\n程序已被手动停止")
+        print("\n[INFO] Stopped by user.")

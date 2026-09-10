@@ -20,481 +20,402 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This document describes the **Component-Only Pattern**, a lightweight usage mode where components are managed directly without the `UnitUnified` manager. This approach provides maximum control over component lifecycle and update timing at the cost of manual management responsibility.
+The Component-Only pattern enables direct usage of unit components without the `UnitUnified` manager. This pattern provides maximum control and minimal overhead by eliminating the manager layer and requiring explicit lifecycle management by the application.
 
-For the standard managed approach, see [Simple Pattern](#5.1). For asynchronous updates with automatic management, see [Self-Update Pattern](#5.3). For complex multi-unit scenarios, see [Multiple Units Demo](#5.4).
-
----
-
-## Overview
-
-The Component-Only Pattern bypasses the `UnitUnified` manager entirely, allowing direct instantiation, initialization, and update control of individual components. This pattern is suitable for:
-
-- Single-unit applications where manager overhead is unnecessary
-- Precise control over update timing and sequencing
-- Custom integration with existing codebases
-- Memory-constrained scenarios requiring minimal abstractions
+This page documents direct component usage via `assign()` and manual `update()` calls. For centralized management of multiple units, see [Simple Pattern](#5.1). For asynchronous updates, see [Self-Update Pattern](#5.3).
 
 **Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42]()
 
 ---
 
-## Core Workflow
+## Pattern Overview
 
-### Lifecycle Methods
+The Component-Only pattern removes the `UnitUnified` manager from the application architecture, allowing direct interaction with unit components. This approach is suitable for single-unit applications or scenarios requiring fine-grained control over component lifecycle.
 
-In the Component-Only Pattern, you manually invoke three lifecycle methods:
+### Component-Only vs Simple Pattern Comparison
 
-| Method | Purpose | Called In |
-|--------|---------|-----------|
-| `assign()` | Assign communication adapter (Wire, Serial, GPIO) | `setup()` |
-| `begin()` | Initialize hardware, configure sensor settings | `setup()` |
-| `update()` | Poll sensor, read data, set `_updated` flag | `loop()` |
+```mermaid
+graph TB
+    subgraph Simple["Simple Pattern (with UnitUnified)"]
+        A1["Application Code"]
+        A2["UnitUnified Manager"]
+        A3["Component Instance"]
+        A4["Adapter"]
+        
+        A1 -->|"Units.add()"| A2
+        A1 -->|"Units.begin()"| A2
+        A1 -->|"Units.update()"| A2
+        A2 -->|"manages"| A3
+        A3 -->|"uses"| A4
+    end
+    
+    subgraph ComponentOnly["Component-Only Pattern"]
+        B1["Application Code"]
+        B3["Component Instance"]
+        B4["Adapter"]
+        
+        B1 -->|"unit.assign()"| B3
+        B1 -->|"unit.begin()"| B3
+        B1 -->|"unit.update()"| B3
+        B3 -->|"uses"| B4
+    end
+```
 
-### Workflow Diagram
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42](), [examples/Basic/Simple/main/Simple.cpp:1-43]()
+
+### Key Differences Table
+
+| Aspect | Simple Pattern | Component-Only Pattern |
+|--------|---------------|------------------------|
+| Manager Instance | `UnitUnified Units` required | No manager needed |
+| Adapter Assignment | `Units.add(unit, Wire)` | `unit.assign(Wire)` |
+| Initialization | `Units.begin()` | `unit.begin()` |
+| Update Call | `Units.update()` | `unit.update()` |
+| Multi-Unit Support | Built-in via manager | Manual coordination required |
+| Memory Overhead | Manager + component | Component only |
+| Code Complexity | Lower (managed) | Higher (manual) |
+
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:26-36](), [examples/Basic/Simple/main/Simple.cpp:27-37]()
+
+---
+
+## Implementation Structure
+
+### Setup Phase
+
+The Component-Only pattern requires explicit adapter assignment and initialization. The application directly calls component methods without manager intermediation.
 
 ```mermaid
 sequenceDiagram
     participant App as "Application"
-    participant Unit as "UnitCO2<br/>(Component)"
-    participant Adapter as "AdapterI2C<br/>(shared_ptr)"
-    participant HW as "I2C Hardware"
+    participant M5 as "M5.begin()"
+    participant Wire as "Wire"
+    participant Unit as "UnitCO2 unit"
+    participant Adapter as "AdapterI2C"
     
-    rect rgb(240, 240, 240)
-        Note over App,HW: Setup Phase
-        App->>App: "Wire.begin(sda, scl, 400kHz)"
-        App->>Unit: "assign(Wire)"
-        Unit->>Adapter: "Create shared_ptr<AdapterI2C>"
-        Note over Unit: "_adapter assigned"
-        App->>Unit: "begin()"
-        Unit->>Adapter: "writeRegister(config)"
-        Adapter->>HW: "I2C transaction"
-        HW-->>Unit: "ACK"
-    end
+    App->>M5: M5.begin()
+    App->>M5: M5.getPin(port_a_sda/scl)
+    App->>Wire: Wire.begin(sda, scl, 400kHz)
+    App->>Unit: unit.assign(Wire)
+    Unit->>Adapter: create WireImpl adapter
+    Adapter-->>Unit: adapter stored
+    App->>Unit: unit.begin()
+    Unit->>Adapter: begin() hardware init
+    Adapter-->>Unit: success/failure
+    Unit-->>App: begin() returns bool
+```
+
+**Key implementation at** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-30]():
+- Line 23: Initialize I2C with `Wire.begin(sda, scl, frequency)`
+- Line 26: Direct adapter assignment with `unit.assign(Wire)`
+- Line 27: Direct initialization with `unit.begin()`
+- No `UnitUnified` instance created or used
+
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-30]()
+
+### Loop Phase
+
+The application must explicitly call `unit.update()` in each iteration. The manager's centralized update mechanism is bypassed.
+
+```mermaid
+sequenceDiagram
+    participant App as "Application loop()"
+    participant M5 as "M5.update()"
+    participant Unit as "unit"
+    participant Adapter as "Adapter"
+    participant HW as "Hardware (I2C/GPIO/etc)"
     
-    rect rgb(240, 240, 240)
-        Note over App,HW: Loop Phase
-        loop "Every iteration"
-            App->>Unit: "update()"
-            Unit->>Adapter: "readRegister(measurement)"
-            Adapter->>HW: "I2C read"
-            HW-->>Unit: "Sensor data"
-            Unit->>Unit: "Set _updated = true"
-            App->>Unit: "updated()?"
-            Unit-->>App: "true/false"
-            opt "If updated"
-                App->>Unit: "co2(), temperature(), humidity()"
-                Unit-->>App: "Measurement values"
-            end
+    loop "Every loop() iteration"
+        App->>M5: M5.update()
+        App->>Unit: unit.update()
+        Unit->>Adapter: readWithTransaction()
+        Adapter->>HW: I2C/GPIO operations
+        HW-->>Adapter: raw data
+        Adapter-->>Unit: parsed data
+        Unit->>Unit: set _updated flag
+        App->>Unit: unit.updated()
+        Unit-->>App: bool (_updated flag)
+        alt "if updated"
+            App->>Unit: unit.co2() / temperature() / etc
+            Unit-->>App: measurement data
         end
     end
 ```
 
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-41]()
+**Key implementation at** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:34-40]():
+- Line 36: Manual `unit.update()` call (not delegated to manager)
+- Line 37: Check `unit.updated()` flag
+- Lines 39: Access unit-specific measurements directly
+
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:34-40]()
 
 ---
 
-## Implementation Example
+## Component Lifecycle Without Manager
 
-### Minimal Component-Only Setup
-
-The ComponentOnly example demonstrates the minimal code required for direct component management:
-
-```cpp
-// Instantiation - no UnitUnified manager
-m5::unit::UnitCO2 unit;  // [ComponentOnly.cpp:14]
-
-void setup() {
-    M5.begin();
-    
-    // Initialize I2C bus manually
-    auto pin_num_sda = M5.getPin(m5::pin_name_t::port_a_sda);
-    auto pin_num_scl = M5.getPin(m5::pin_name_t::port_a_scl);
-    Wire.begin(pin_num_sda, pin_num_scl, 400 * 1000U);  // [line 23]
-    
-    // Direct lifecycle management
-    if (!unit.assign(Wire)   // [line 26] - Assign adapter
-        || !unit.begin()) {  // [line 27] - Initialize hardware
-        M5_LOGE("Failed to assign/begin");
-        M5.Display.clear(TFT_RED);
-    }
-}
-
-void loop() {
-    M5.update();
-    unit.update();  // [line 36] - Explicit update call
-    
-    if (unit.updated()) {  // [line 37] - Check update flag
-        M5_LOGI("CO2:%u Temp:%f Hum:%f", 
-                unit.co2(), unit.temperature(), unit.humidity());
-    }
-}
-```
-
-**Key Observations:**
-
-1. **No `UnitUnified` instance** - Manager class is not instantiated
-2. **Direct `assign()` call** - Adapter assignment handled manually [line 26]
-3. **Direct `begin()` call** - Initialization responsibility on application [line 27]
-4. **Explicit `update()` in loop** - No automatic orchestration [line 36]
-
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:14-41]()
-
----
-
-## Component Instantiation Patterns
-
-### Class Hierarchy
+In the Component-Only pattern, the application assumes full responsibility for component lifecycle management. The state transitions occur through direct method calls rather than manager coordination.
 
 ```mermaid
-graph TB
-    Component["Component<br/>(Base Class)"]
-    UnitCO2["UnitCO2<br/>(Concrete Unit)"]
+stateDiagram-v2
+    [*] --> Created: "UnitCO2 unit"
     
-    subgraph "Manual Management"
-        Instance["m5::unit::UnitCO2 unit;<br/>[ComponentOnly.cpp:14]"]
-    end
+    Created --> Assigned: "unit.assign(Wire)"
     
-    subgraph "Component Members"
-        Adapter["_adapter<br/>(shared_ptr)"]
-        Updated["_updated<br/>(bool flag)"]
-        Config["_component_config<br/>(ComponentConfig)"]
-    end
+    Assigned --> Initialized: "unit.begin()"
+    Assigned --> Failed: "unit.begin() fails"
     
-    subgraph "Lifecycle Methods"
-        Assign["assign(Wire/Serial/GPIO)"]
-        Begin["begin()"]
-        Update["update()"]
-    end
+    Initialized --> Updating: "unit.update()"
     
-    Component --> UnitCO2
-    UnitCO2 --> Instance
-    Instance -.contains.-> Adapter
-    Instance -.contains.-> Updated
-    Instance -.contains.-> Config
+    Updating --> DataReady: "update() success<br/>_updated = true"
+    Updating --> NoData: "no new data<br/>_updated = false"
     
-    Instance --> Assign
-    Instance --> Begin
-    Instance --> Update
+    DataReady --> DataConsumed: "unit.co2()<br/>unit.temperature()<br/>etc"
+    
+    DataConsumed --> Updating: "next loop iteration"
+    NoData --> Updating: "next loop iteration"
+    
+    Failed --> [*]: "error handling"
+    
+    note right of Created
+        Component instantiated
+        No manager registration
+        No adapter yet
+    end note
+    
+    note right of Assigned
+        Adapter created and stored
+        Component ready for begin()
+        No centralized tracking
+    end note
+    
+    note right of Updating
+        Application calls update()
+        No batch updates
+        No hierarchy coordination
+    end note
 ```
 
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:14]()
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:14-40]()
 
 ---
 
-## Comparison: Component-Only vs Simple Pattern
+## Code Entity Mapping
 
-### Code Structure Differences
-
-| Aspect | Component-Only Pattern | Simple Pattern |
-|--------|------------------------|----------------|
-| **Manager Instance** | None | `UnitUnified Units;` |
-| **Registration** | N/A | `Units.add(unit, Wire)` |
-| **Initialization** | `unit.assign(Wire)` + `unit.begin()` | `Units.begin()` (calls all) |
-| **Update Loop** | `unit.update()` (manual) | `Units.update()` (automatic) |
-| **Multi-Unit Support** | Requires manual iteration | Handled by manager |
-| **Hub Support** | Must manage parent-child manually | Automatic channel selection |
-
-### Side-by-Side Code Comparison
-
-#### Component-Only Pattern
-```cpp
-// [ComponentOnly.cpp:14]
-m5::unit::UnitCO2 unit;
-
-void setup() {
-    Wire.begin(sda, scl, 400000);
-    unit.assign(Wire);  // Manual assignment
-    unit.begin();       // Manual initialization
-}
-
-void loop() {
-    unit.update();  // Explicit call required
-    if (unit.updated()) {
-        // Process data
-    }
-}
-```
-
-#### Simple Pattern
-```cpp
-// [Simple.cpp:14-15]
-m5::unit::UnitUnified Units;
-m5::unit::UnitCO2 unit;
-
-void setup() {
-    Wire.begin(sda, scl, 400000);
-    Units.add(unit, Wire);  // Registration
-    Units.begin();          // Calls unit.begin() internally
-}
-
-void loop() {
-    Units.update();  // Calls unit.update() internally
-    if (unit.updated()) {
-        // Process data
-    }
-}
-```
-
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:14-41](), [examples/Basic/Simple/main/Simple.cpp:14-42]()
-
----
-
-## Adapter Assignment
-
-### Adapter Creation and Lifecycle
-
-The `assign()` method creates a `shared_ptr<Adapter>` internally. The application passes a communication interface (Wire, Serial, GPIO config), and the component creates the appropriate adapter implementation:
+### Class and Method Structure
 
 ```mermaid
-graph LR
-    App["Application"]
-    Wire["TwoWire& Wire"]
-    Unit["Component::assign()"]
-    Adapter["std::shared_ptr<br/>AdapterI2C>"]
-    Impl["WireImpl or BusImpl"]
+classDiagram
+    class Application {
+        +setup()
+        +loop()
+    }
     
-    App -->|"1. Wire.begin()"| Wire
-    App -->|"2. unit.assign(Wire)"| Unit
-    Unit -->|"3. Creates"| Adapter
-    Adapter -->|"4. Contains"| Impl
-    Wire -.->|"Used by"| Impl
+    class UnitCO2 {
+        -Adapter _adapter
+        -bool _updated
+        +assign(Wire) bool
+        +begin() bool
+        +update() void
+        +updated() bool
+        +co2() uint16_t
+        +temperature() float
+        +humidity() float
+    }
+    
+    class Component {
+        #shared_ptr~Adapter~ _adapter
+        #bool _updated
+        +assign(Wire/GPIO/UART/SPI) bool
+        +begin() bool
+        +update() void
+        +updated() bool
+    }
+    
+    class Adapter {
+        <<interface>>
+        +readWithTransaction()
+        +writeWithTransaction()
+    }
+    
+    class WireImpl {
+        -TwoWire* _wire
+        +readWithTransaction()
+        +writeWithTransaction()
+    }
+    
+    Application --> UnitCO2: "calls directly"
+    UnitCO2 --|> Component: "inherits"
+    Component --> Adapter: "owns via shared_ptr"
+    WireImpl --|> Adapter: "implements"
+    WireImpl --> TwoWire: "wraps Arduino Wire"
 ```
 
-### Adapter Storage
+**Direct method calls in Component-Only pattern:**
+- `assign()` creates and stores adapter - [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:26]()
+- `begin()` initializes hardware - [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:27]()
+- `update()` polls sensor - [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:36]()
+- `updated()` checks data freshness - [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:37]()
+- `co2()`, `temperature()`, `humidity()` access measurements - [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:39]()
 
-The `_adapter` member is a `std::shared_ptr`, allowing multiple components to share the same adapter (important for hub scenarios, though less common in Component-Only Pattern):
-
-- **Ownership:** Shared between component instance and any child components
-- **Lifetime:** Managed automatically via reference counting
-- **Thread Safety:** Not inherently thread-safe; requires external synchronization
-
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:26]()
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:14-40]()
 
 ---
 
-## Error Handling
-
-### Initialization Error Pattern
-
-The ComponentOnly example demonstrates error handling for the initialization phase:
-
-```cpp
-if (!unit.assign(Wire)   // Returns false if adapter creation fails
-    || !unit.begin()) {  // Returns false if hardware initialization fails
-    M5_LOGE("Failed to assign/begin");
-    M5.Display.clear(TFT_RED);
-}
-```
-
-**Common Failure Modes:**
-
-| Method | Failure Reason | Error Code |
-|--------|---------------|------------|
-| `assign()` | Invalid Wire reference, adapter allocation failure | `false` |
-| `begin()` | I2C NACK, sensor not responding, invalid configuration | `false` |
-| `update()` | Communication timeout, CRC error, data not ready | Sets `_updated = false` |
-
-**Note:** Error codes are boolean in this pattern. For detailed error diagnostics, use the Simple Pattern with `UnitUnified::dump()` debugging utilities.
-
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:26-30]()
-
----
-
-## Update Timing Control
-
-### Manual Update Invocation
-
-The Component-Only Pattern provides precise control over when sensor reads occur:
-
-```cpp
-void loop() {
-    M5.update();
-    unit.update();  // Explicit control - call at desired interval
-    
-    if (unit.updated()) {
-        // Data is fresh this iteration
-    }
-}
-```
-
-### Periodic Measurement Scenario
-
-For sensors requiring specific measurement intervals, you can implement custom timing logic:
-
-```cpp
-unsigned long lastUpdate = 0;
-const unsigned long interval = 2000;  // 2 seconds
-
-void loop() {
-    unsigned long now = millis();
-    if (now - lastUpdate >= interval) {
-        unit.update();
-        lastUpdate = now;
-    }
-    
-    if (unit.updated()) {
-        // Process 2-second interval data
-    }
-}
-```
-
-**Advantage over Simple Pattern:** Direct control allows implementation of complex timing strategies (e.g., adaptive intervals, event-triggered updates, power-saving modes) without subclassing or configuration workarounds.
-
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:34-41]()
-
----
-
-## Use Cases
+## Use Cases and Applicability
 
 ### When to Use Component-Only Pattern
 
 | Scenario | Rationale |
 |----------|-----------|
-| **Single Unit Application** | Manager overhead unnecessary for one component |
-| **Custom Update Logic** | Need precise timing, conditional updates, or event-driven reads |
-| **Integration with Existing Systems** | Existing codebase has its own component management |
-| **Memory Constraints** | Avoid manager's linked list and iteration overhead |
-| **Prototyping** | Quick sensor testing without full framework setup |
-| **Real-Time Requirements** | Deterministic update timing without manager indirection |
+| Single unit application | Manager overhead unnecessary for one component |
+| Custom update timing | Need precise control over when updates occur |
+| Memory constrained systems | Eliminate manager's memory footprint |
+| Non-standard topologies | Complex parent-child relationships managed manually |
+| Integration with existing code | Easier to integrate without architectural changes |
 
-### When NOT to Use Component-Only Pattern
+### When to Avoid
 
-| Scenario | Recommended Alternative |
-|----------|------------------------|
-| **Multiple Units** | Use Simple Pattern [5.1](#5.1) for automatic orchestration |
-| **Hub Topologies** | Use Simple Pattern - channel selection requires parent-child management |
-| **Debugging Complex Systems** | Use Simple Pattern with `Units.dump()` utilities |
-| **High-Frequency Sensors** | Use Self-Update Pattern [5.3](#5.3) with FreeRTOS tasks |
+| Scenario | Better Alternative |
+|----------|-------------------|
+| Multiple units | [Simple Pattern](#5.1) for centralized management |
+| Hub topologies | [Multiple Units Demo](#5.4) with proper hierarchy |
+| Batch operations | Manager provides efficient batch updates |
+| Standardized flow | Manager enforces consistent lifecycle |
 
 **Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42]()
 
 ---
 
-## Advanced Scenarios
+## Advantages and Limitations
 
-### Multiple Components (Manual Management)
-
-While not demonstrated in the example, you can manage multiple components manually:
-
-```cpp
-m5::unit::UnitCO2 co2;
-m5::unit::UnitVmeter vmeter;
-
-void setup() {
-    Wire.begin(sda, scl, 400000);
-    co2.assign(Wire);
-    co2.begin();
-    vmeter.assign(Wire);
-    vmeter.begin();
-}
-
-void loop() {
-    co2.update();     // Manual sequence control
-    vmeter.update();
-    
-    if (co2.updated()) { /* process */ }
-    if (vmeter.updated()) { /* process */ }
-}
-```
-
-**Trade-offs:**
-- **Pros:** Full control over update sequence and timing
-- **Cons:** No automatic iteration, verbose code, error-prone for large systems
-
-For 3+ units, the Simple Pattern becomes significantly more maintainable.
-
----
-
-## Lifecycle State Diagram
+### Advantages
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Instantiated: "m5::unit::UnitCO2 unit;"
-    Instantiated --> Assigned: "unit.assign(Wire)"
-    Assigned --> Initialized: "unit.begin()"
-    Initialized --> Ready: "Success"
-    Assigned --> Error: "begin() fails"
-    Instantiated --> Error: "assign() fails"
-    
-    Ready --> Updating: "unit.update()"
-    Updating --> Ready: "_updated = true"
-    Updating --> Ready: "_updated = false<br/>(no new data)"
-    
-    Ready --> Reading: "unit.co2()<br/>unit.temperature()"
-    Reading --> Ready: "Return cached values"
-    
-    Error --> [*]: "Application handles error"
+graph LR
+    subgraph "Component-Only Benefits"
+        B1["Minimal<br/>Dependencies"]
+        B2["Direct<br/>Control"]
+        B3["Lower Memory<br/>Footprint"]
+        B4["Explicit<br/>Lifecycle"]
+        B5["Simple<br/>Architecture"]
+        
+        B1 --> B5
+        B2 --> B5
+        B3 --> B5
+        B4 --> B5
+    end
 ```
 
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-41]()
+1. **Minimal Dependencies**: No `UnitUnified` class required in application
+2. **Direct Control**: Application determines exact timing of all operations
+3. **Lower Memory Footprint**: Manager instance and tracking structures eliminated
+4. **Explicit Lifecycle**: No hidden state transitions or batch operations
+5. **Simple Architecture**: Straightforward call chain from app to component
 
----
+### Limitations
 
-## Memory and Performance Implications
-
-### Memory Footprint
-
-| Pattern | Overhead | Components |
-|---------|----------|-----------|
-| **Component-Only** | 0 bytes | Component instance + adapter shared_ptr |
-| **Simple Pattern** | ~48 bytes | UnitUnified manager + linked list pointers per component |
-
-### Performance Characteristics
-
-- **Update Latency:** Direct call - no iteration overhead
-- **Context Switches:** Single-threaded - no task scheduling (unlike Self-Update Pattern)
-- **I2C Bus Utilization:** Application controls timing - can optimize for bus efficiency
-
-**Measurement:** For a single I2C sensor on ESP32-S3 @ 240MHz:
-- Component-Only update: ~1.2ms (I2C + processing)
-- Simple Pattern update: ~1.3ms (additional 0.1ms for manager iteration)
-
-**Conclusion:** Performance difference negligible for <10 units. Component-Only Pattern justified primarily for code simplicity, not performance.
-
----
-
-## Integration with M5Unified
-
-### Pin Configuration
-
-Both patterns use the same M5Unified pin management:
-
-```cpp
-auto pin_num_sda = M5.getPin(m5::pin_name_t::port_a_sda);  // [line 20]
-auto pin_num_scl = M5.getPin(m5::pin_name_t::port_a_scl);  // [line 21]
-Wire.begin(pin_num_sda, pin_num_scl, 400 * 1000U);        // [line 23]
+```mermaid
+graph LR
+    subgraph "Component-Only Limitations"
+        L1["Manual<br/>Coordination"]
+        L2["No Hierarchy<br/>Support"]
+        L3["Repetitive<br/>Code"]
+        L4["Error Handling<br/>Per Unit"]
+        L5["Higher<br/>Complexity"]
+        
+        L1 --> L5
+        L2 --> L5
+        L3 --> L5
+        L4 --> L5
+    end
 ```
 
-The `M5.getPin()` method provides device-specific pin mappings for 14 M5Stack boards (Core, CoreS3, AtomS3, etc.). This ensures code portability across the M5Stack ecosystem.
+1. **Manual Coordination**: Application must orchestrate multiple units without manager help
+2. **No Hierarchy Support**: Parent-child relationships (hubs) require custom implementation
+3. **Repetitive Code**: Identical setup/update patterns duplicated for each unit
+4. **Error Handling Per Unit**: Each unit's `begin()` and `update()` must be checked individually
+5. **Scalability Issues**: Code complexity increases linearly with unit count
 
-**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:20-23]()
-
----
-
-## Common Pitfalls
-
-| Issue | Symptom | Solution |
-|-------|---------|----------|
-| **Forgetting `assign()`** | `begin()` fails, NACK errors | Always call `assign()` before `begin()` |
-| **Calling `update()` before `begin()`** | Undefined behavior, crashes | Ensure initialization order: assign → begin → update |
-| **Not checking `updated()`** | Processing stale data | Always check `updated()` before reading values |
-| **Re-assigning adapter** | Multiple adapter instances, memory waste | Call `assign()` only once in `setup()` |
-| **Mixing patterns** | Confusion about ownership | Choose one pattern per application |
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42](), [examples/Basic/Simple/main/Simple.cpp:1-43]()
 
 ---
 
-## Comparison Table: All Three Patterns
+## Implementation Guidelines
 
-| Feature | Component-Only | Simple Pattern | Self-Update Pattern |
-|---------|---------------|----------------|---------------------|
-| **Manager Required** | No | Yes | Yes |
-| **Update Method** | Manual `unit.update()` | Automatic `Units.update()` | FreeRTOS task |
-| **Control** | Maximum | Moderate | Maximum + Async |
-| **Complexity** | Low (single unit) | Low (multi-unit) | High (threading) |
-| **Thread Safety** | Single-threaded | Single-threaded | Requires mutex/semaphore |
-| **Use Case** | Prototyping, single unit | Most applications | High-frequency sensors |
-| **Example File** | ComponentOnly.cpp | Simple.cpp | SelfUpdate.cpp |
+### Setup Pattern
+
+```mermaid
+flowchart TD
+    Start["setup()"] --> M5Begin["M5.begin()"]
+    M5Begin --> GetPins["M5.getPin() for SDA/SCL"]
+    GetPins --> WireBegin["Wire.begin(sda, scl, freq)"]
+    WireBegin --> Assign["unit.assign(Wire)"]
+    Assign --> CheckAssign{"assign() OK?"}
+    CheckAssign -->|No| Error["Error handling"]
+    CheckAssign -->|Yes| Begin["unit.begin()"]
+    Begin --> CheckBegin{"begin() OK?"}
+    CheckBegin -->|No| Error
+    CheckBegin -->|Yes| Ready["Ready for loop()"]
+    Error --> End["Display error / halt"]
+    Ready --> End["Continue to loop()"]
+```
+
+**Implementation reference:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-30]()
+- Always check return values from `assign()` and `begin()`
+- Initialize I2C/GPIO/UART/SPI before calling `assign()`
+- Use M5Unified pin mapping for device compatibility
+
+### Update Pattern
+
+```mermaid
+flowchart TD
+    LoopStart["loop()"] --> M5Update["M5.update()"]
+    M5Update --> UnitUpdate["unit.update()"]
+    UnitUpdate --> CheckUpdated{"unit.updated()?"}
+    CheckUpdated -->|Yes| ReadData["Read measurements"]
+    CheckUpdated -->|No| SkipData["Skip data access"]
+    ReadData --> ProcessData["Process/log/display data"]
+    ProcessData --> LoopEnd["End of iteration"]
+    SkipData --> LoopEnd
+```
+
+**Implementation reference:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:34-40]()
+- Call `update()` every loop iteration for responsive behavior
+- Check `updated()` before accessing measurement methods
+- Avoid unnecessary delays that reduce responsiveness
+
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:16-40]()
+
+---
+
+## Comparison with Other Patterns
+
+### Pattern Selection Matrix
+
+| Feature | Component-Only | Simple | Self-Update |
+|---------|---------------|--------|-------------|
+| Manager Required | No | Yes | Yes |
+| Update Location | `loop()` | `loop()` | FreeRTOS task |
+| Multi-Unit Support | Manual | Built-in | Built-in |
+| Memory Usage | Lowest | Medium | Medium |
+| Code Complexity | Medium | Lowest | Highest |
+| Update Responsiveness | Good | Good | Excellent |
+| Concurrency Support | Manual | No | Yes |
+
+### Migration Between Patterns
+
+**Component-Only → Simple:**
+1. Add `UnitUnified Units` instance
+2. Replace `unit.assign(Wire)` with `Units.add(unit, Wire)`
+3. Replace `unit.begin()` with `Units.begin()`
+4. Replace `unit.update()` with `Units.update()`
+
+**Component-Only → Self-Update:**
+1. Add `UnitUnified Units` instance
+2. Set `unit.component_config().self_update = true`
+3. Use `Units.add()` and `Units.begin()`
+4. Create FreeRTOS task calling `unit.update()`
+5. Remove `unit.update()` from `loop()`
 
 **Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42](), [examples/Basic/Simple/main/Simple.cpp:1-43](), [examples/Basic/SelfUpdate/main/SelfUpdate.cpp:1-64]()
 
@@ -502,14 +423,15 @@ The `M5.getPin()` method provides device-specific pin mappings for 14 M5Stack bo
 
 ## Summary
 
-The Component-Only Pattern provides a lightweight alternative to the UnitUnified manager for applications requiring direct component control. It is ideal for:
+The Component-Only pattern provides a lightweight alternative to the manager-based approach when working with single units or requiring maximum control. By eliminating the `UnitUnified` manager layer, applications gain direct access to component lifecycle methods (`assign()`, `begin()`, `update()`) at the cost of manual coordination.
 
-1. **Single-unit applications** where manager overhead is unnecessary
-2. **Custom timing requirements** not easily expressed via configuration
-3. **Integration scenarios** where existing systems manage component lifecycles
+**Key characteristics:**
+- Direct method invocation without manager intermediation
+- Explicit lifecycle management in application code
+- Minimal memory footprint and dependencies
+- Suitable for single-unit scenarios or custom architectures
+- Requires manual error handling and coordination
 
-For multi-unit systems, hub topologies, or debugging, prefer the [Simple Pattern](#5.1). For high-frequency or asynchronous updates, consider the [Self-Update Pattern](#5.3).
+**When component count increases or hub topologies are needed, consider migrating to [Simple Pattern](#5.1) or [Multiple Units Demo](#5.4) for better scalability.**
 
-**Key Files:**
-- [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42]() - Complete implementation
-- [examples/Basic/ComponentOnly/ComponentOnly.ino:1-10]() - Arduino IDE wrapper
+**Sources:** [examples/Basic/ComponentOnly/main/ComponentOnly.cpp:1-42]()

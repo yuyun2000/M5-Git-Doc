@@ -20,320 +20,343 @@ The following files were used as context for generating this wiki page:
 
 
 
-This page documents the 14 M5Stack board configurations supported by M5UnitUnified, their PlatformIO board identifiers, and custom board definitions. For information about build options and compilation flags, see [Build Options](#6.3). For the overall PlatformIO configuration structure, see [PlatformIO Configuration](#6.1).
+## Purpose and Scope
 
-## Overview
+This page documents the 14 M5Stack devices supported by M5UnitUnified through PlatformIO board configurations. Each device configuration inherits from a common `[m5base]` profile and specifies the appropriate PlatformIO board identifier. Three devices require custom board definition files to support hardware not yet available in the standard PlatformIO board database.
 
-M5UnitUnified supports 14 M5Stack devices spanning four product families: Core, Atom, Stick, and specialized devices. Each device configuration inherits from the `[m5base]` section in `platformio.ini` and specifies a PlatformIO board identifier. Three devices (AtomS3R, NanoC6, StickCPlus2) require custom board JSON files located in `boards/`.
+For information about the PlatformIO configuration hierarchy and inheritance structure, see [PlatformIO Configuration](#6.1). For build types and logging levels, see [Build Options](#6.3).
 
-## Device Family Structure
+## Supported Device List
+
+M5UnitUnified supports 14 M5Stack devices across five product categories:
+
+| Category | Device | Board ID | ESP32 Variant | Custom JSON |
+|----------|--------|----------|---------------|-------------|
+| **Core Series** | Core (grey) | `m5stack-grey` | ESP32 | No |
+| | Core2 | `m5stack-core2` | ESP32 | No |
+| | CoreS3 | `m5stack-cores3` | ESP32-S3 | No |
+| **Compact Modules** | Fire | `m5stack-fire` | ESP32 | No |
+| | StampS3 | `m5stack-stamps3` | ESP32-S3 | No |
+| | Dial | `m5stack-stamps3` | ESP32-S3 | No |
+| **Atom Series** | AtomMatrix | `m5stack-atom` | ESP32 | No |
+| | AtomS3 | `m5stack-atoms3` | ESP32-S3 | No |
+| | AtomS3R | `m5stack-atoms3r` | ESP32-S3 | Yes |
+| **IoT & Wearable** | NanoC6 | `m5stack-nanoc6` | ESP32-C6 | Yes |
+| | StickCPlus | `m5stick-c` | ESP32 | No |
+| | StickCPlus2 | `m5stick-cplus2` | ESP32 | Yes |
+| **E-Paper** | Paper | `m5stack-fire` | ESP32 | No |
+| | CoreInk | `m5stack-coreink` | ESP32 | No |
+
+**Sources:** [platformio.ini:30-110](), [pio_project/platformio.ini:57-139]()
+
+## Board Configuration Architecture
 
 ```mermaid
 graph TB
-    subgraph "Core Family"
-        Core["Core<br/>m5stack-grey"]
-        Core2["Core2<br/>m5stack-core2"]
-        CoreS3["CoreS3<br/>m5stack-cores3"]
-        Fire["Fire<br/>m5stack-fire"]
+    subgraph "Base Configuration Layer"
+        ENV["[env]<br/>━━━━━━━━━━━<br/>build_flags<br/>test_framework<br/>lib_deps"]
+        
+        M5BASE["[m5base]<br/>━━━━━━━━━━━<br/>platform: espressif32@6.8.1<br/>framework: arduino<br/>monitor_speed: 115200<br/>upload_speed: 1500000"]
+        
+        ENV --> M5BASE
     end
     
-    subgraph "Atom Family"
-        AtomMatrix["AtomMatrix<br/>m5stack-atom"]
-        AtomS3["AtomS3<br/>m5stack-atoms3"]
-        AtomS3R["AtomS3R<br/>m5stack-atoms3r<br/>(Custom JSON)"]
+    subgraph "Core Series - ESP32 / ESP32-S3"
+        CORE["[Core]<br/>board: m5stack-grey"]
+        CORE2["[Core2]<br/>board: m5stack-core2"]
+        CORES3["[CoreS3]<br/>board: m5stack-cores3"]
+        
+        M5BASE --> CORE
+        M5BASE --> CORE2
+        M5BASE --> CORES3
     end
     
-    subgraph "Stick Family"
-        StickCPlus["StickCPlus<br/>m5stick-c"]
-        StickCPlus2["StickCPlus2<br/>m5stick-cplus2<br/>(Custom JSON)"]
+    subgraph "Compact Modules - ESP32 / ESP32-S3"
+        FIRE["[Fire]<br/>board: m5stack-fire"]
+        STAMPS3["[StampS3]<br/>board: m5stack-stamps3"]
+        DIAL["[Dial]<br/>board: m5stack-stamps3<br/>lib_deps: M5Dial"]
+        
+        M5BASE --> FIRE
+        M5BASE --> STAMPS3
+        M5BASE --> DIAL
     end
     
-    subgraph "Specialized Devices"
-        StampS3["StampS3<br/>m5stack-stamps3<br/>(Capsule, DinMeter)"]
-        Dial["Dial<br/>m5stack-stamps3<br/>+ M5Dial library"]
-        NanoC6["NanoC6<br/>m5stack-nanoc6<br/>(Custom JSON)<br/>(ESP32-C6 platform)"]
-        Paper["Paper<br/>m5stack-fire"]
-        CoreInk["CoreInk<br/>m5stack-coreink"]
+    subgraph "Atom Series - ESP32 / ESP32-S3"
+        ATOM["[AtomMatrix]<br/>board: m5stack-atom"]
+        ATOMS3["[AtomS3]<br/>board: m5stack-atoms3"]
+        ATOMS3R["[AtomS3R]<br/>board: m5stack-atoms3r<br/>Custom JSON"]
+        
+        M5BASE --> ATOM
+        M5BASE --> ATOMS3
+        M5BASE --> ATOMS3R
     end
     
-    M5BASE["[m5base]<br/>Common Settings<br/>espressif32@6.8.1<br/>Arduino framework"] -.inherits.-> Core
-    M5BASE -.inherits.-> Core2
-    M5BASE -.inherits.-> CoreS3
-    M5BASE -.inherits.-> Fire
-    M5BASE -.inherits.-> AtomMatrix
-    M5BASE -.inherits.-> AtomS3
-    M5BASE -.inherits.-> AtomS3R
-    M5BASE -.inherits.-> StickCPlus
-    M5BASE -.inherits.-> StickCPlus2
-    M5BASE -.inherits.-> StampS3
-    M5BASE -.inherits.-> Dial
-    M5BASE -.inherits.-> NanoC6
-    M5BASE -.inherits.-> Paper
-    M5BASE -.inherits.-> CoreInk
+    subgraph "IoT & Wearable - ESP32 / ESP32-C6"
+        NANOC6["[NanoC6]<br/>board: m5stack-nanoc6<br/>platform: git<br/>ESP32-C6<br/>Custom JSON"]
+        STICKC["[StickCPlus]<br/>board: m5stick-c"]
+        STICKC2["[StickCPlus2]<br/>board: m5stick-cplus2<br/>Custom JSON"]
+        
+        M5BASE --> NANOC6
+        M5BASE --> STICKC
+        M5BASE --> STICKC2
+    end
+    
+    subgraph "E-Paper - ESP32"
+        PAPER["[Paper]<br/>board: m5stack-fire"]
+        COREINK["[CoreInk]<br/>board: m5stack-coreink"]
+        
+        M5BASE --> PAPER
+        M5BASE --> COREINK
+    end
 ```
 
-**Sources:** [platformio.ini:30-110](), [pio_project/platformio.ini:57-139]()
+**Diagram: Board Configuration Inheritance Structure**
 
-## Device Configuration Table
+All device configurations extend from `[m5base]`, which provides common settings for the Arduino framework on espressif32 platform. Each device section defines only its specific `board` identifier and any additional dependencies.
 
-| Device | PlatformIO Section | Board Identifier | MCU Type | Custom JSON | Special Requirements |
-|--------|-------------------|------------------|----------|-------------|---------------------|
-| **Core** | `[Core]` | `m5stack-grey` | ESP32 | No | - |
-| **Core2** | `[Core2]` | `m5stack-core2` | ESP32 | No | - |
-| **CoreS3** | `[CoreS3]` | `m5stack-cores3` | ESP32-S3 | No | - |
-| **Fire** | `[Fire]` | `m5stack-fire` | ESP32 | No | - |
-| **AtomMatrix** | `[AtomMatrix]` | `m5stack-atom` | ESP32 | No | - |
-| **AtomS3** | `[AtomS3]` | `m5stack-atoms3` | ESP32-S3 | No | - |
-| **AtomS3R** | `[AtomS3R]` | `m5stack-atoms3r` | ESP32-S3 | **Yes** | Custom board definition |
-| **NanoC6** | `[NanoC6]` | `m5stack-nanoc6` | **ESP32-C6** | **Yes** | ESP-IDF 5.1, Arduino 3.0.7 |
-| **StickCPlus** | `[StickCPlus]` | `m5stick-c` | ESP32 | No | - |
-| **StickCPlus2** | `[StickCPlus2]` | `m5stick-cplus2` | ESP32 | **Yes** | Custom board definition |
-| **StampS3** | `[StampS3]` | `m5stack-stamps3` | ESP32-S3 | No | Includes M5Capsule, DinMeter |
-| **Dial** | `[Dial]` | `m5stack-stamps3` | ESP32-S3 | No | Requires `M5Dial` library |
-| **Paper** | `[Paper]` | `m5stack-fire` | ESP32 | No | Uses Fire board definition |
-| **CoreInk** | `[CoreInk]` | `m5stack-coreink` | ESP32 | No | - |
+**Sources:** [platformio.ini:18-110](), [pio_project/platformio.ini:45-139]()
 
-**Sources:** [platformio.ini:30-110](), [pio_project/platformio.ini:57-139]()
+## ESP32 Variant Support
 
-## Standard Device Configurations
+M5UnitUnified supports three ESP32 microcontroller variants through appropriate PlatformIO board definitions:
 
-Standard device configurations inherit from `[m5base]` and specify only the `board` identifier and `lib_deps`:
+### ESP32 (Original)
+
+The original ESP32 with dual-core Xtensa LX6 processors. Supported devices:
+
+- **Core (grey)**: `m5stack-grey`
+- **Core2**: `m5stack-core2`
+- **Fire**: `m5stack-fire`
+- **AtomMatrix**: `m5stack-atom`
+- **StickCPlus**: `m5stick-c`
+- **StickCPlus2**: `m5stick-cplus2` (8MB flash with PSRAM)
+- **Paper**: Uses `m5stack-fire` board definition
+- **CoreInk**: `m5stack-coreink`
+
+**Sources:** [platformio.ini:30-49](), [platformio.ini:91-109]()
+
+### ESP32-S3
+
+ESP32-S3 variant with improved performance and USB OTG support. Supported devices:
+
+- **CoreS3**: `m5stack-cores3`
+- **StampS3**: `m5stack-stamps3` (includes M5Capsule, DinMeter)
+- **Dial**: Uses `m5stack-stamps3` with additional `M5Dial` library
+- **AtomS3**: `m5stack-atoms3`
+- **AtomS3R**: `m5stack-atoms3r` (requires custom board definition)
+
+**Sources:** [platformio.ini:42-78](), [pio_project/boards/m5stack-atoms3r.json:1-42]()
+
+### ESP32-C6
+
+ESP32-C6 variant with RISC-V single-core processor and WiFi 6 support. Supported devices:
+
+- **NanoC6**: `m5stack-nanoc6` (requires custom board definition and platform override)
+
+The NanoC6 configuration requires special platform packages from Git repositories to support the ESP32-C6 architecture:
 
 ```ini
-[Core]
-extends = m5base
-board = m5stack-grey
-lib_deps = ${env.lib_deps}
-
-[Core2]
-extends = m5base
-board = m5stack-core2
-lib_deps = ${env.lib_deps}
-
-[CoreS3]
-extends = m5base
-board = m5stack-cores3
-lib_deps = ${env.lib_deps}
+platform = https://github.com/platformio/platform-espressif32.git
+platform_packages =
+    platformio/framework-arduinoespressif32 @ https://github.com/espressif/arduino-esp32.git#3.0.7
+    platformio/framework-arduinoespressif32-libs @ https://github.com/espressif/esp32-arduino-libs.git#idf-release/v5.1
 ```
 
-The `[m5base]` section provides common settings for all devices:
-- **Platform:** `espressif32 @6.8.1` (ESP32 Arduino Core 2.0.4+)
-- **Framework:** Arduino
-- **Monitor Speed:** 115200 baud
-- **Upload Speed:** 1500000 baud
-- **Test Framework:** GoogleTest
+**Sources:** [platformio.ini:81-89](), [pio_project/platformio.ini:108-118](), [pio_project/boards/m5stack-nanoc6.json:1-34]()
 
-**Sources:** [platformio.ini:18-28](), [platformio.ini:30-45](), [pio_project/platformio.ini:45-55]()
+## Custom Board Definitions
 
-## Devices with Special Library Dependencies
+Three devices require custom board definition JSON files located in `pio_project/boards/` because they are not yet available in PlatformIO's standard board database:
 
-### Dial
+### AtomS3R - m5stack-atoms3r.json
 
-The Dial device extends `StampS3` configuration but adds the `M5Dial` library dependency:
+```mermaid
+graph LR
+    ATOMS3R["AtomS3R Configuration"]
+    JSON["m5stack-atoms3r.json"]
+    
+    ATOMS3R --> JSON
+    
+    JSON --> MCU["mcu: esp32s3"]
+    JSON --> FLASH["flash_size: 8MB"]
+    JSON --> RAM["maximum_ram_size: 327680"]
+    JSON --> VARIANT["variant: m5stack_atoms3"]
+    JSON --> FLAGS["extra_flags:<br/>-DARDUINO_M5STACK_ATOMS3R<br/>-DBOARD_HAS_PSRAM<br/>-DARDUINO_USB_MODE=1<br/>-DARDUINO_USB_CDC_ON_BOOT=1"]
+```
+
+**Diagram: AtomS3R Custom Board Configuration**
+
+Key features:
+- ESP32-S3 with 8MB flash and PSRAM
+- QIO OPI memory mode
+- USB CDC on boot enabled
+- Custom Arduino board identifier: `ARDUINO_M5STACK_ATOMS3R`
+
+**Sources:** [pio_project/boards/m5stack-atoms3r.json:1-42]()
+
+### NanoC6 - m5stack-nanoc6.json
+
+```mermaid
+graph LR
+    NANOC6["NanoC6 Configuration"]
+    JSON["m5stack-nanoc6.json"]
+    
+    NANOC6 --> JSON
+    
+    JSON --> MCU["mcu: esp32c6"]
+    JSON --> FLASH["flash_size: 4MB"]
+    JSON --> RAM["maximum_ram_size: 327680"]
+    JSON --> VARIANT["variant: esp32c6"]
+    JSON --> FLAGS["extra_flags:<br/>-DARDUINO_M5STACK_NANOC6"]
+    JSON --> DEBUG["openocd_target:<br/>esp32c6.cfg"]
+```
+
+**Diagram: NanoC6 Custom Board Configuration**
+
+Key features:
+- ESP32-C6 RISC-V architecture with 4MB flash
+- WiFi 6 support (configured at application level)
+- Custom Arduino board identifier: `ARDUINO_M5STACK_NANOC6`
+- Requires bleeding-edge platform packages from Git (Arduino 3.0.7, IDF 5.1)
+
+The NanoC6 is the only device requiring platform override in addition to custom board JSON.
+
+**Sources:** [pio_project/boards/m5stack-nanoc6.json:1-34](), [platformio.ini:81-89]()
+
+### StickCPlus2 - m5stick-cplus2.json
+
+```mermaid
+graph LR
+    STICKC2["StickCPlus2 Configuration"]
+    JSON["m5stick-cplus2.json"]
+    
+    STICKC2 --> JSON
+    
+    JSON --> MCU["mcu: esp32"]
+    JSON --> FLASH["flash_size: 8MB"]
+    JSON --> RAM["maximum_ram_size: 327680"]
+    JSON --> VARIANT["variant: m5stick_c"]
+    JSON --> PART["partitions:<br/>default_8MB.csv"]
+    JSON --> FLAGS["extra_flags:<br/>-DM5STACK_M5STICK_CPLUS2<br/>-DBOARD_HAS_PSRAM<br/>-mfix-esp32-psram-cache-*"]
+```
+
+**Diagram: StickCPlus2 Custom Board Configuration**
+
+Key features:
+- Original ESP32 with 8MB flash and PSRAM
+- PSRAM cache issue mitigation flags
+- Custom Arduino board identifier: `M5STACK_M5STICK_CPLUS2`
+- Uses `m5stick_c` variant but with 8MB partition scheme
+
+**Sources:** [pio_project/boards/m5stick-cplus2.json:1-41]()
+
+## Common Base Configuration
+
+All devices inherit from the `[m5base]` configuration section, which provides:
+
+| Setting | Value | Purpose |
+|---------|-------|---------|
+| `platform` | `espressif32 @6.8.1` | Arduino-ESP32 2.0.4+ compatible platform |
+| `framework` | `arduino` | Arduino framework (ESP-IDF supported in future) |
+| `monitor_speed` | `115200` | Serial monitor baud rate |
+| `upload_speed` | `1500000` | Flash upload speed (1.5 Mbps) |
+| `test_speed` | `115200` | Test framework serial speed |
+| `monitor_filters` | `esp32_exception_decoder, time` | Serial monitor filters for debugging |
+| `test_filter` | `embedded/test_update` | Default embedded test filter |
+| `test_ignore` | `native/*` | Ignore native tests on embedded targets |
+
+**Sources:** [platformio.ini:18-28](), [pio_project/platformio.ini:45-55]()
+
+## Board-Specific Dependencies
+
+Most boards use only the common dependencies from `[env]`:
+
+```ini
+lib_deps = m5stack/M5Unified
+    m5stack/M5Utility
+    m5stack/M5HAL
+```
+
+Two boards require additional libraries:
+
+### Dial Board
 
 ```ini
 [Dial]
 extends = m5base
 board = m5stack-stamps3
 lib_deps = ${env.lib_deps}
-  m5stack/M5Dial
+    m5stack/M5Dial
 ```
 
-**Sources:** [platformio.ini:58-62]()
+The Dial adds the `M5Dial` library for its rotary encoder and UI components while sharing the same `m5stack-stamps3` board as StampS3.
 
-### StampS3
+**Sources:** [platformio.ini:58-62](), [pio_project/platformio.ini:85-89]()
 
-StampS3 configuration includes M5Capsule and DinMeter devices, which share the same base hardware:
+### NanoC6 Board (Development Environment)
 
-```ini
-[StampS3]
-;include M5Capsule, DinMeter
-extends = m5base
-board = m5stack-stamps3
-lib_deps = ${env.lib_deps}
-```
+In the development `platformio.ini` (pio_project), NanoC6 ignores the `bsec2` library due to incompatibility with ESP32-C6:
 
-**Sources:** [platformio.ini:52-56]()
-
-## Custom Board Configurations
-
-Three devices require custom board JSON files to define hardware specifications not available in standard PlatformIO board definitions.
-
-### Device to Board JSON Mapping
-
-```mermaid
-graph LR
-    AtomS3R["AtomS3R<br/>Device Config"] -->|uses| AtomS3R_JSON["boards/m5stack-atoms3r.json"]
-    NanoC6["NanoC6<br/>Device Config"] -->|uses| NanoC6_JSON["boards/m5stack-nanoc6.json"]
-    StickCPlus2["StickCPlus2<br/>Device Config"] -->|uses| StickCPlus2_JSON["boards/m5stick-cplus2.json"]
-    
-    AtomS3R_JSON -->|defines| AtomS3R_Specs["ESP32-S3<br/>8MB Flash<br/>QIO OPI Memory<br/>USB CDC on Boot"]
-    NanoC6_JSON -->|defines| NanoC6_Specs["ESP32-C6<br/>4MB Flash<br/>160MHz CPU<br/>80MHz Flash"]
-    StickCPlus2_JSON -->|defines| StickCPlus2_Specs["ESP32<br/>8MB Flash<br/>PSRAM Support<br/>DIO Mode"]
-```
-
-**Sources:** [pio_project/boards/m5stack-atoms3r.json:1-42](), [pio_project/boards/m5stack-nanoc6.json:1-34](), [pio_project/boards/m5stick-cplus2.json:1-41]()
-
-### AtomS3R Board Definition
-
-The AtomS3R board JSON defines an ESP32-S3 device with 8MB flash and PSRAM support:
-
-**Key Configuration Properties:**
-- **MCU:** `esp32s3` with QIO OPI memory access mode
-- **Flash Size:** 8MB with `default_8MB.csv` partitions
-- **Build Flags:**
-  - `ARDUINO_M5STACK_ATOMS3R`
-  - `BOARD_HAS_PSRAM`
-  - `ARDUINO_USB_CDC_ON_BOOT=1` (USB Serial enabled at boot)
-- **Clock:** 240MHz CPU, 80MHz Flash
-
-**Sources:** [pio_project/boards/m5stack-atoms3r.json:1-42]()
-
-### NanoC6 Board Definition and Platform Requirements
-
-NanoC6 is the only device using the **ESP32-C6** chip, requiring special platform configuration:
-
-**Platform Configuration:**
 ```ini
 [NanoC6]
-extends = m5base
-board = m5stack-nanoc6
-platform = https://github.com/platformio/platform-espressif32.git
-platform_packages =
-    platformio/framework-arduinoespressif32 @ https://github.com/espressif/arduino-esp32.git#3.0.7
-    platformio/framework-arduinoespressif32-libs @ https://github.com/espressif/esp32-arduino-libs.git#idf-release/v5.1
-board_build.partitions = default.csv
-lib_deps = ${env.lib_deps}
+lib_ignore = ${env.lib_ignore}
+    bsec2
 ```
 
-**Board JSON Properties:**
-- **MCU:** `esp32c6` (RISC-V architecture)
-- **Flash Size:** 4MB
-- **Clock:** 160MHz CPU, 80MHz Flash
-- **Connectivity:** WiFi only (no Bluetooth Classic, BLE supported)
-- **Build Flags:** `ARDUINO_M5STACK_NANOC6`
-
-**Platform Requirements:**
-- Uses Git-based platform instead of versioned release
-- Requires Arduino-ESP32 3.0.7 with ESP-IDF 5.1 libraries
-- Different from standard `espressif32 @6.8.1` platform used by other devices
-
-**Sources:** [platformio.ini:81-89](), [pio_project/boards/m5stack-nanoc6.json:1-34]()
-
-### StickCPlus2 Board Definition
-
-StickCPlus2 defines an ESP32 device with 8MB flash and PSRAM:
-
-**Key Configuration Properties:**
-- **MCU:** `esp32` with PSRAM cache issue fixes
-- **Flash Size:** 8MB with `default_8MB.csv` partitions
-- **Build Flags:**
-  - `M5STACK_M5STICK_CPLUS2`
-  - `BOARD_HAS_PSRAM`
-  - `-mfix-esp32-psram-cache-issue` (hardware workaround)
-  - `-mfix-esp32-psram-cache-strategy=memw`
-- **Flash Mode:** DIO (not QIO like other devices)
-- **Upload Speed:** 1500000 baud
-
-**Sources:** [pio_project/boards/m5stick-cplus2.json:1-41]()
-
-## Board JSON File Structure
-
-All custom board JSON files follow this structure:
-
-```mermaid
-graph TB
-    BoardJSON["Board JSON File"]
-    
-    BoardJSON --> Build["build<br/>MCU, variant, flags,<br/>flash mode, clock"]
-    BoardJSON --> Upload["upload<br/>flash size, RAM size,<br/>upload speed"]
-    BoardJSON --> Connectivity["connectivity<br/>wifi, bluetooth"]
-    BoardJSON --> Debug["debug<br/>OpenOCD configuration"]
-    BoardJSON --> Frameworks["frameworks<br/>arduino, espidf"]
-    BoardJSON --> Metadata["name, url, vendor"]
-    
-    Build --> Arduino["arduino<br/>ldscript, partitions,<br/>memory_type"]
-    Build --> ExtraFlags["extra_flags<br/>Platform defines,<br/>PSRAM settings,<br/>USB configuration"]
-```
-
-**Common Elements:**
-- **build.mcu:** Chip type (`esp32`, `esp32s3`, `esp32c6`)
-- **build.variant:** Board variant for pin mapping
-- **build.extra_flags:** Preprocessor defines and compiler flags
-- **build.arduino.partitions:** Flash partition table
-- **upload.flash_size:** Total flash memory available
-- **upload.maximum_ram_size:** SRAM size (typically 327680 bytes)
-
-**Sources:** [pio_project/boards/m5stack-atoms3r.json:2-37](), [pio_project/boards/m5stack-nanoc6.json:2-30](), [pio_project/boards/m5stick-cplus2.json:2-37]()
+**Sources:** [pio_project/platformio.ini:117-118]()
 
 ## Build Environment Generation
 
-Each device configuration combines with example types to generate specific build environments:
+Each board configuration is used to generate multiple build environments through the example filtering mechanism. For a board like `Core`, the system generates:
 
-```mermaid
-graph LR
-    Device["Device Config<br/>(e.g., Core, CoreS3)"] --> Matrix["Build Matrix"]
-    Example["Example Type<br/>(Simple, SelfUpdate,<br/>ComponentOnly,<br/>MultipleUnits)"] --> Matrix
-    BuildOpt["Build Options<br/>(option_release,<br/>option_log,<br/>option_debug)"] --> Matrix
-    
-    Matrix --> Env1["env:Simple_Core"]
-    Matrix --> Env2["env:SelfUpdate_CoreS3"]
-    Matrix --> Env3["env:ComponentOnly_AtomS3"]
-    Matrix --> Env4["env:MultipleUnits_Core2"]
-    Matrix --> EnvN["70+ Environments"]
-```
+- `env:Simple_Core` - Standard UnitUnified manager pattern
+- `env:SelfUpdate_Core` - Manual update pattern with FreeRTOS tasks
+- `env:ComponentOnly_Core` - Direct component usage without manager
+- `env:MultipleUnits_Core` - Complex multi-unit demonstration
 
-Example environment definition combining device and example:
-```ini
-[env:Simple_CoreS3]
-extends=CoreS3, option_release, example
-build_src_filter = +<*> -<.git/> -<.svn/> +<../examples/Basic/Simple>
-```
+This results in 45 total build environments across 14 devices. See [Example Build Matrix](#6.4) for details on environment generation.
 
-This pattern generates **70+ build environments** covering all device/example combinations.
+**Sources:** [platformio.ini:164-352]()
 
-**Sources:** [platformio.ini:164-218](), [platformio.ini:221-275](), [platformio.ini:278-332](), [platformio.ini:342-352]()
+## Special Board Notes
 
-## Device Testing Configuration
+### StampS3 Family
 
-Each device has a corresponding test environment that extends the device configuration with GoogleTest:
+The `StampS3` board identifier covers multiple physical products:
+- M5StampS3
+- M5Capsule (StampS3 with enclosure)
+- DinMeter (StampS3 in DIN rail housing)
 
-```ini
-[env:test_Core]
-extends=Core, option_release
-lib_deps = ${Core.lib_deps} 
-  ${test_fw.lib_deps}
+All share the same `m5stack-stamps3` board definition.
 
-[env:test_CoreS3]
-extends=CoreS3, option_release
-lib_deps = ${CoreS3.lib_deps} 
-  ${test_fw.lib_deps}
+**Sources:** [platformio.ini:52-56]()
 
-[env:test_NanoC6]
-extends=NanoC6, option_release
-lib_deps = ${NanoC6.lib_deps}
-  ${test_fw.lib_deps}
-```
+### Paper and CoreInk
 
-The `test_fw` section defines GoogleTest dependencies:
-```ini
-[test_fw]
-lib_deps = google/googletest@1.12.1
-```
+Both devices in the E-Paper category use existing board definitions:
+- **Paper**: Uses `m5stack-fire` board (same ESP32 configuration)
+- **CoreInk**: Has dedicated `m5stack-coreink` board
 
-All devices support the same test suite defined in `test/unit_unified_test.cpp`, which validates component interfaces across all supported units.
+**Sources:** [platformio.ini:102-110]()
 
-**Sources:** [pio_project/platformio.ini:188-274](), [pio_project/test/unit_unified_test.cpp:1-170]()
+### Fire Board Reuse
 
-## Device Selection Guidelines
+The `m5stack-fire` board definition is reused by the Paper device, demonstrating that board IDs represent hardware capabilities rather than specific product names.
 
-| Use Case | Recommended Devices | Rationale |
-|----------|-------------------|-----------|
-| **Full-featured development** | Core, Core2, CoreS3 | Large displays, extensive I/O, standard form factor |
-| **Compact projects** | AtomMatrix, AtomS3, AtomS3R | Small size, LED matrix display, GPIO access |
-| **Portable/battery applications** | StickCPlus, StickCPlus2 | Built-in battery, compact design |
-| **ESP32-C6 requirements** | NanoC6 | WiFi 6, BLE 5.3, IEEE 802.15.4 support |
-| **Custom embedded systems** | StampS3, Paper, CoreInk | Specialized displays, embedded integration |
-| **UI-intensive applications** | Dial, CoreS3 | Rotary encoder (Dial), large touchscreen (CoreS3) |
+**Sources:** [platformio.ini:47-50](), [platformio.ini:102-105]()
 
-**Sources:** [README.md:182-194]()
+## Port Availability Matrix
+
+Different M5Stack devices have different port configurations for connecting units:
+
+| Device Category | Port A (I2C) | Port B (GPIO/I2C) | Port C (UART) | Notes |
+|-----------------|--------------|-------------------|---------------|-------|
+| Core Series | Yes | Yes | Yes | Full port complement |
+| Compact Modules | Yes | Varies | Varies | StampS3 has limited ports |
+| Atom Series | Yes | No | No | Single Grove port (Port A) |
+| IoT & Wearable | Yes | No | Varies | Minimal port selection |
+| E-Paper | Yes | No | Yes | Paper has Port A + Port C |
+
+Application code should use `M5.getPin()` to query available ports and fall back to Port A when other ports are unavailable, as demonstrated in the README examples.
+
+**Sources:** [README.md:99-111](), [README.md:140-148]()

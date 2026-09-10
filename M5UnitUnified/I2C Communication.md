@@ -9,12 +9,18 @@ The following files were used as context for generating this wiki page:
 
 - [library.json](library.json)
 - [library.properties](library.properties)
-- [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
-- [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
-- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
+- [src/M5UnitComponent.cpp](src/M5UnitComponent.cpp)
+- [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
+- [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
+- [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
 - [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
+- [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
+- [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
+- [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
-- [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
@@ -30,93 +36,124 @@ For information about the broader adapter pattern and how adapters integrate wit
 
 ## Architecture Overview
 
-The `AdapterI2C` class implements I2C communication through a three-layer hierarchy that enables runtime polymorphism between Arduino and M5HAL backends.
+The `AdapterI2C` class implements I2C communication through a three-layer Pimpl (Pointer to Implementation) pattern that enables runtime polymorphism between Arduino's TwoWire and M5HAL's Bus backends.
+
+**Class Hierarchy: AdapterI2C Implementation Structure**
 
 ```mermaid
 classDiagram
     class Adapter {
-        <<abstract>>
+        <<adapter_base.hpp>>
         +Type type()
-        +readWithTransaction()
-        +writeWithTransaction()
-        #Impl* _impl
+        +readWithTransaction(uint8_t*, size_t)
+        +writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +generalCall(uint8_t*, size_t)
+        #unique_ptr~Impl~ _impl
+        #Type _type
     }
     
     class AdapterI2C {
-        +AdapterI2C(TwoWire& wire, addr, clock)
-        +AdapterI2C(Bus* bus, addr, clock)
+        <<adapter_i2c.hpp>>
+        +AdapterI2C(TwoWire&, uint8_t, uint32_t)
+        +AdapterI2C(Bus*, uint8_t, uint32_t)
         +uint8_t address()
-        +setAddress(addr)
+        +void setAddress(uint8_t)
         +uint32_t clock()
-        +setClock(clock)
+        +void setClock(uint32_t)
         +int16_t scl()
         +int16_t sda()
-        +duplicate(addr)
-        +begin()
-        +end()
-        +pushPin()
-        +popPin()
+        +Adapter* duplicate(uint8_t)
+        +bool begin()
+        +bool end()
+        +bool pushPin()
+        +bool popPin()
+        +I2CImpl* impl()
         #pin_backup_t _backupSCL
         #pin_backup_t _backupSDA
     }
     
     class I2CImpl {
-        <<abstract>>
-        +address()
-        +setAddress(addr)
-        +clock()
-        +setClock(clock)
-        +scl()
-        +sda()
-        +begin()
-        +end()
-        +wakeup()
-        +duplicate(addr)*
-        +getWire()
-        +getBus()
+        <<Adapter::Impl subclass>>
+        +uint8_t address()
+        +void setAddress(uint8_t)
+        +uint32_t clock()
+        +void setClock(uint32_t)
+        +int16_t scl()
+        +int16_t sda()
+        +bool begin()
+        +bool end()
+        +error_t wakeup()
+        +I2CImpl* duplicate(uint8_t)
+        +TwoWire* getWire()
+        +Bus* getBus()
         #uint8_t _addr
         #uint32_t _clock
     }
     
     class WireImpl {
-        +WireImpl(TwoWire& wire, addr, clock)
-        +getWire() TwoWire*
-        +scl() int16_t
-        +sda() int16_t
-        +begin() bool
-        +end() bool
-        +readWithTransaction()
-        +writeWithTransaction()
-        +duplicate(addr)
-        +generalCall()
-        +wakeup()
+        <<adapter_i2c.cpp:65-172>>
+        +WireImpl(TwoWire&, uint8_t, uint32_t)
+        +TwoWire* getWire()
+        +int16_t scl()
+        +int16_t sda()
+        +bool begin()
+        +bool end()
+        +error_t readWithTransaction(uint8_t*, size_t)
+        +error_t writeWithTransaction(uint8_t, uint8_t*, size_t, uint32_t)
+        +error_t writeWithTransaction(uint16_t, uint8_t*, size_t, uint32_t)
+        +I2CImpl* duplicate(uint8_t)
+        +error_t generalCall(uint8_t*, size_t)
+        +error_t wakeup()
         -TwoWire* _wire
         -int16_t _sda
         -int16_t _scl
     }
     
     class BusImpl {
-        +BusImpl(Bus* bus, addr, clock)
-        +getBus() Bus*
-        +setClock(clock)
-        +duplicate(addr)
-        +readWithTransaction()
-        +writeWithTransaction()
-        +generalCall()
-        +wakeup()
+        <<adapter_i2c.cpp:176-319>>
+        +BusImpl(Bus*, uint8_t, uint32_t)
+        +Bus* getBus()
+        +void setClock(uint32_t)
+        +I2CImpl* duplicate(uint8_t)
+        +error_t readWithTransaction(uint8_t*, size_t)
+        +error_t writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +error_t writeWithTransaction(uint8_t, uint8_t*, size_t, uint32_t)
+        +error_t writeWithTransaction(uint16_t, uint8_t*, size_t, uint32_t)
+        +error_t generalCall(uint8_t*, size_t)
+        +error_t wakeup()
         -Bus* _bus
         -I2CMasterAccessConfig _access_cfg
     }
+    
+    class TwoWire {
+        <<Arduino Wire.h>>
+        +begin()
+        +end()
+        +setClock(uint32_t)
+        +beginTransmission(uint8_t)
+        +write(uint8_t)
+        +write(uint8_t*, size_t)
+        +uint8_t endTransmission(bool)
+        +size_t requestFrom(uint8_t, size_t)
+        +int read()
+    }
+    
+    class Bus {
+        <<M5HAL bus::Bus>>
+        +expected~Transaction~ beginAccess(I2CMasterAccessConfig)
+        +error_t endAccess(Transaction)
+    }
 
-    Adapter <|-- AdapterI2C
-    AdapterI2C o-- I2CImpl
-    I2CImpl <|-- WireImpl
-    I2CImpl <|-- BusImpl
-    WireImpl --> TwoWire
-    BusImpl --> Bus
+    Adapter <|-- AdapterI2C : inherits
+    AdapterI2C o-- I2CImpl : _impl unique_ptr
+    Adapter.Impl <|-- I2CImpl : inherits
+    I2CImpl <|-- WireImpl : inherits
+    I2CImpl <|-- BusImpl : inherits
+    WireImpl --> TwoWire : _wire*
+    BusImpl --> Bus : _bus*
 ```
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:25-247](), [src/m5_unit_component/adapter_base.hpp]()
+**Sources:** [src/m5_unit_component/adapter_base.hpp:10-253](), [src/m5_unit_component/adapter_i2c.hpp:10-247](), [src/m5_unit_component/adapter_i2c.cpp:1-399]()
 
 ## Dual Implementation Pattern
 
@@ -124,78 +161,164 @@ The `AdapterI2C` class supports two backend implementations selected at construc
 
 ### Implementation Selection Flow
 
+**AdapterI2C Construction and Backend Selection**
+
 ```mermaid
 graph TB
-    Component["Component Instance"]
-    
-    subgraph "Construction Paths"
-        WirePath["AdapterI2C(TwoWire&, addr, clock)"]
-        BusPath["AdapterI2C(Bus*, addr, clock)"]
+    subgraph Application["Application Layer"]
+        AddWire["Units.add(unit, Wire)"]
+        AddBus["Units.add(unit, bus)"]
     end
     
-    subgraph "Implementation Layer"
-        WireImpl["WireImpl<br/>_wire: TwoWire*<br/>_sda, _scl: int16_t"]
-        BusImpl["BusImpl<br/>_bus: Bus*<br/>_access_cfg: I2CMasterAccessConfig"]
+    subgraph UnitUnified["UnitUnified::add()"]
+        AssignWire["unit.assign(TwoWire&)"]
+        AssignBus["unit.assign(Bus*)"]
     end
     
-    subgraph "Hardware Interfaces"
-        TwoWire["Arduino TwoWire<br/>Wire.beginTransmission()<br/>Wire.write()<br/>Wire.endTransmission()<br/>Wire.requestFrom()"]
-        Bus["M5HAL Bus<br/>bus->transactionWrite()<br/>bus->transactionRead()<br/>I2CMasterAccessConfig"]
+    subgraph Component["Component::assign()"]
+        CheckI2C["canAccessI2C() && _addr"]
+        MakeWireAdapter["_adapter = make_shared~AdapterI2C~(wire, _addr, clock)"]
+        MakeBusAdapter["_adapter = make_shared~AdapterI2C~(bus, _addr, clock)"]
     end
     
-    Component -->|"add(unit, Wire)"| WirePath
-    Component -->|"add(unit, bus)"| BusPath
+    subgraph AdapterConstruction["AdapterI2C Constructor"]
+        WireConstructor["AdapterI2C::AdapterI2C(TwoWire&, uint8_t, uint32_t)<br/>adapter_i2c.cpp:323"]
+        BusConstructor["AdapterI2C::AdapterI2C(Bus*, uint8_t, uint32_t)<br/>adapter_i2c.cpp:341"]
+        CreateWireImpl["_impl.reset(new WireImpl(wire, addr, clock))"]
+        CreateBusImpl["_impl.reset(new BusImpl(bus, addr, clock))"]
+    end
     
-    WirePath -->|"new WireImpl(wire, addr, clock)"| WireImpl
-    BusPath -->|"new BusImpl(bus, addr, clock)"| BusImpl
+    subgraph ImplLayer["Impl Layer Objects"]
+        WireImplObj["WireImpl<br/>_wire: TwoWire*<br/>_addr: uint8_t<br/>_clock: uint32_t<br/>_sda: int16_t<br/>_scl: int16_t"]
+        BusImplObj["BusImpl<br/>_bus: Bus*<br/>_addr: uint8_t<br/>_clock: uint32_t<br/>_access_cfg.i2c_addr = addr<br/>_access_cfg.freq = clock"]
+    end
     
-    WireImpl -->|"_wire->"| TwoWire
-    BusImpl -->|"_bus->"| Bus
+    subgraph HardwareLayer["Hardware API Calls"]
+        WireAPI["Wire.setClock(freq)<br/>Wire.beginTransmission(addr)<br/>Wire.write(data, len)<br/>Wire.endTransmission(stop)<br/>Wire.requestFrom(addr, len)"]
+        BusAPI["bus->beginAccess(cfg)<br/>trans->startWrite()<br/>trans->write(data, len)<br/>trans->stop()<br/>bus->endAccess(trans)"]
+    end
+    
+    AddWire --> AssignWire
+    AddBus --> AssignBus
+    
+    AssignWire --> CheckI2C
+    AssignBus --> CheckI2C
+    
+    CheckI2C -->|true| MakeWireAdapter
+    CheckI2C -->|true| MakeBusAdapter
+    
+    MakeWireAdapter --> WireConstructor
+    MakeBusAdapter --> BusConstructor
+    
+    WireConstructor --> CreateWireImpl
+    BusConstructor --> CreateBusImpl
+    
+    CreateWireImpl --> WireImplObj
+    CreateBusImpl --> BusImplObj
+    
+    WireImplObj -.uses.-> WireAPI
+    BusImplObj -.uses.-> BusAPI
 ```
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:101-171](), [src/googletest/test_template.hpp:86-100]()
+**Sources:** [src/M5UnitUnified.cpp:41-58](), [src/M5UnitComponent.cpp:136-151](), [src/m5_unit_component/adapter_i2c.hpp:101-171](), [src/m5_unit_component/adapter_i2c.cpp:323-345]()
 
 ### WireImpl: Arduino TwoWire Backend
 
-`WireImpl` wraps Arduino's `TwoWire` class and maintains SDA/SCL pin numbers for potential reconfiguration.
+`WireImpl` wraps Arduino's `TwoWire` class (typically `Wire` or `Wire1`) and extracts SDA/SCL pin numbers from GPIO registers for pin backup/restore functionality.
 
-| Member | Type | Purpose |
-|--------|------|---------|
-| `_wire` | `TwoWire*` | Pointer to Arduino Wire object |
-| `_sda` | `int16_t` | SDA pin number |
-| `_scl` | `int16_t` | SCL pin number |
-| `_addr` | `uint8_t` | I2C device address (7-bit) |
-| `_clock` | `uint32_t` | Bus clock frequency (Hz) |
+**WireImpl Member Variables**
 
-**Transaction Pattern:**
+| Member | Type | Initialization | Purpose |
+|--------|------|----------------|---------|
+| `_wire` | `TwoWire*` | Constructor parameter | Pointer to Arduino Wire/Wire1 object |
+| `_sda` | `int16_t` | `search_pin_number(I2CEXT0_SDA_IN_IDX)` | SDA pin number extracted from GPIO |
+| `_scl` | `int16_t` | `search_pin_number(I2CEXT0_SCL_IN_IDX)` | SCL pin number extracted from GPIO |
+| `_addr` | `uint8_t` | Constructor parameter | I2C device address (7-bit) |
+| `_clock` | `uint32_t` | Constructor parameter | Bus clock frequency in Hz |
+
+**Pin Number Extraction:**
+
+WireImpl determines the SDA/SCL pin numbers by reading the GPIO input signal routing table (`GPIO.func_in_sel_cfg[]`), which maps I2C peripheral signals to physical GPIO pins. This enables pin backup functionality without requiring pin numbers to be passed explicitly.
+
+**Transaction Patterns:**
+
+**Write Transaction:**
 ```
-beginTransmission(addr) → write(data) → endTransmission(stop)
-requestFrom(addr, len) → read(data)
+_wire->setClock(_clock)
+_wire->beginTransmission(_addr)
+_wire->write(reg)  // optional register
+_wire->write(data, len)
+ret = _wire->endTransmission(stop)
+return (ret == 0) ? OK : I2C_BUS_ERROR
 ```
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:101-137]()
+**Read Transaction:**
+```
+if (_wire->requestFrom(_addr, len)) {
+    for (i = 0; i < len; ++i) {
+        data[i] = _wire->read()
+    }
+    return OK
+}
+return UNKNOWN_ERROR
+```
+
+**Sources:** [src/m5_unit_component/adapter_i2c.hpp:101-137](), [src/m5_unit_component/adapter_i2c.cpp:23-172]()
 
 ### BusImpl: M5HAL Bus Backend
 
-`BusImpl` wraps M5HAL's `Bus` interface, using the `I2CMasterAccessConfig` structure for transaction configuration.
+`BusImpl` wraps M5HAL's `Bus` interface using the monad-based transaction API with `m5::stl::expected` for error handling.
 
-| Member | Type | Purpose |
-|--------|------|---------|
-| `_bus` | `m5::hal::bus::Bus*` | Pointer to M5HAL bus object |
-| `_access_cfg` | `I2CMasterAccessConfig` | Configuration for I2C transactions |
-| `_addr` | `uint8_t` | I2C device address (7-bit) |
-| `_clock` | `uint32_t` | Bus clock frequency (Hz) |
+**BusImpl Member Variables**
 
-**Transaction Pattern:**
+| Member | Type | Initialization | Purpose |
+|--------|------|----------------|---------|
+| `_bus` | `m5::hal::bus::Bus*` | Constructor parameter | Pointer to M5HAL bus object |
+| `_access_cfg` | `I2CMasterAccessConfig` | `{.i2c_addr=addr, .freq=clock}` | Pre-configured transaction settings |
+| `_addr` | `uint8_t` | Inherited from `I2CImpl` | I2C device address (7-bit) |
+| `_clock` | `uint32_t` | Inherited from `I2CImpl` | Bus clock frequency in Hz |
+
+**I2CMasterAccessConfig Structure:**
+
+The `_access_cfg` is initialized during construction and synchronized with `_addr` and `_clock`:
+- `_access_cfg.i2c_addr = addr` - Device address for transactions
+- `_access_cfg.freq = clock` - Bus frequency in Hz
+- Updated automatically when `setClock()` is called
+
+**Transaction Patterns with M5HAL Monad Chain:**
+
+**Write Transaction:**
+```cpp
+auto acc = _bus->beginAccess(_access_cfg)
+if (acc) {
+    auto trans = acc.value()
+    auto result = trans->startWrite()
+        .and_then([&]() { return trans->write(&reg, 1); })
+        .and_then([&](size_t&&) { return trans->write(data, len); })
+        .and_then([&](size_t&&) { return trans->stop(); });
+    auto eresult = _bus->endAccess(std::move(trans))
+    return result.error_or(eresult)
+}
+return acc.error()
 ```
-I2CMasterAccessConfig cfg{addr, freq, ...}
-bus->transactionWrite(cfg, data, len)
-bus->transactionRead(cfg, data, len)
+
+**Read Transaction:**
+```cpp
+auto acc = _bus->beginAccess(_access_cfg)
+if (acc) {
+    auto trans = acc.value()
+    auto result = trans->startRead()
+        .and_then([&]() { return trans->read(data, len); })
+        .and_then([&](size_t&&) { return trans->stop(); });
+    auto eresult = _bus->endAccess(std::move(trans))
+    return result.error_or(eresult)
+}
+return acc.error()
 ```
 
-The `_access_cfg` structure is pre-configured during construction and updated when clock frequency changes via `setClock()`.
+The monad pattern ensures proper resource cleanup even if intermediate steps fail.
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:139-171]()
+**Sources:** [src/m5_unit_component/adapter_i2c.hpp:139-171](), [src/m5_unit_component/adapter_i2c.cpp:176-319]()
 
 ## Address Management
 
@@ -274,99 +397,246 @@ graph TB
 
 ## Transaction Methods
 
-The `AdapterI2C` class provides multiple transaction patterns for reading and writing I2C data, inherited from the base `Adapter` class and implemented by `WireImpl` and `BusImpl`.
+The `AdapterI2C` class provides multiple transaction methods, forwarded from `Adapter` to the `_impl` pointer, which is either `WireImpl` or `BusImpl`.
 
-### Transaction Method Variants
+**Transaction Method Call Flow**
 
 ```mermaid
-graph TB
-    subgraph "Read Transactions"
-        Read["readWithTransaction<br/>(uint8_t* data, size_t len)"]
+graph LR
+    subgraph Component["Component Layer"]
+        CompRead["component->readWithTransaction(data, len)"]
+        CompWrite["component->writeWithTransaction(reg, data, len, stop)"]
     end
     
-    subgraph "Write Transactions"
-        Write1["writeWithTransaction<br/>(const uint8_t* data, size_t len, uint32_t stop)"]
-        Write2["writeWithTransaction<br/>(uint8_t reg, const uint8_t* data, size_t len, uint32_t stop)"]
-        Write3["writeWithTransaction<br/>(uint16_t reg, const uint8_t* data, size_t len, uint32_t stop)"]
+    subgraph ComponentImpl["Component::*WithTransaction()"]
+        SelectCh["selectChannel(channel())"]
+        AdapterCall["adapter()->*WithTransaction(...)"]
     end
     
-    subgraph "Special Transactions"
-        GenCall["generalCall<br/>(const uint8_t* data, size_t len)"]
-        Wakeup["wakeup()"]
+    subgraph AdapterBase["Adapter Base"]
+        AdapterRead["Adapter::readWithTransaction(data, len)"]
+        AdapterWrite["Adapter::writeWithTransaction(...)"]
+        ImplCall["_impl->*WithTransaction(...)"]
     end
     
-    Read --> Result["m5::hal::error::error_t"]
-    Write1 --> Result
-    Write2 --> Result
-    Write3 --> Result
-    GenCall --> Result
-    Wakeup --> Result
+    subgraph ImplLayer["I2CImpl Subclass"]
+        WireRead["WireImpl::readWithTransaction()"]
+        WireWrite["WireImpl::writeWithTransaction()"]
+        BusRead["BusImpl::readWithTransaction()"]
+        BusWrite["BusImpl::writeWithTransaction()"]
+    end
+    
+    CompRead --> SelectCh
+    CompWrite --> SelectCh
+    SelectCh --> AdapterCall
+    
+    AdapterCall --> AdapterRead
+    AdapterCall --> AdapterWrite
+    
+    AdapterRead --> ImplCall
+    AdapterWrite --> ImplCall
+    
+    ImplCall -.WireImpl path.-> WireRead
+    ImplCall -.WireImpl path.-> WireWrite
+    ImplCall -.BusImpl path.-> BusRead
+    ImplCall -.BusImpl path.-> BusWrite
 ```
 
-### Read Transaction Pattern
+**Transaction Method Variants**
+
+| Method Signature | Purpose | Register Size |
+|------------------|---------|---------------|
+| `readWithTransaction(uint8_t* data, size_t len)` | Read data without register | N/A |
+| `writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)` | Write raw data | N/A |
+| `writeWithTransaction(uint8_t reg, const uint8_t* data, size_t len, uint32_t stop)` | Write to 8-bit register | 1 byte |
+| `writeWithTransaction(uint16_t reg, const uint8_t* data, size_t len, uint32_t stop)` | Write to 16-bit register | 2 bytes (big-endian) |
+| `generalCall(const uint8_t* data, size_t len)` | Broadcast to all devices | Address 0x00 |
+| `wakeup()` | Send wakeup signal | Address-specific |
+
+All methods return `m5::hal::error::error_t`.
+
+**Sources:** [src/M5UnitComponent.cpp:189-200](), [src/m5_unit_component/adapter_base.hpp:157-179](), [src/m5_unit_component/adapter_i2c.cpp:87-171]()
+
+### Read Transaction Implementation
 
 **Method Signature:**
 ```cpp
 m5::hal::error::error_t readWithTransaction(uint8_t* data, const size_t len)
 ```
 
-**WireImpl Implementation:**
-1. `Wire.requestFrom(_addr, len, true)` - Request data with STOP condition
-2. `Wire.readBytes(data, len)` - Read received bytes
-3. Return `OK` if all bytes received, otherwise `TIMEOUT_ERROR`
+**WireImpl Implementation (adapter_i2c.cpp:87-98):**
 
-**BusImpl Implementation:**
-1. Configure `_access_cfg` with device address and frequency
-2. `_bus->transactionRead(_access_cfg, data, len, timeout)` - Single transaction call
-3. Return result directly from M5HAL
+```cpp
+m5::hal::error::error_t WireImpl::readWithTransaction(uint8_t* data, const size_t len)
+{
+    assert(_addr);
+    if (data && _wire->requestFrom(_addr, len)) {
+        auto count = std::min(len, (size_t)_wire->available());
+        for (size_t i = 0; i < count; ++i) {
+            data[i] = (uint8_t)_wire->read();
+        }
+        return (count == len) ? m5::hal::error::error_t::OK : m5::hal::error::error_t::I2C_BUS_ERROR;
+    }
+    return m5::hal::error::error_t::UNKNOWN_ERROR;
+}
+```
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:118](), [src/m5_unit_component/adapter_i2c.hpp:153]()
+- `requestFrom(_addr, len)` sends I2C read request with implicit STOP
+- Reads available bytes up to requested length
+- Returns `I2C_BUS_ERROR` if fewer bytes than expected
 
-### Write Transaction Patterns
+**BusImpl Implementation (adapter_i2c.cpp:188-204):**
 
-The `AdapterI2C` class supports three write patterns:
+```cpp
+m5::hal::error::error_t BusImpl::readWithTransaction(uint8_t* data, const size_t len)
+{
+    if (_bus && data) {
+        auto acc = _bus->beginAccess(_access_cfg);
+        if (acc) {
+            auto trans = acc.value();
+            auto result = trans->startRead().and_then([&trans, &data, &len]() {
+                return trans->read(data, len).and_then([&trans](size_t&&) { 
+                    return trans->stop(); 
+                });
+            });
+            auto eresult = this->_bus->endAccess(std::move(trans));
+            return result.error_or(eresult);
+        }
+        return acc.error();
+    }
+    return m5::hal::error::error_t::INVALID_ARGUMENT;
+}
+```
+
+- Uses M5HAL expected monad chain: `beginAccess` → `startRead` → `read` → `stop` → `endAccess`
+- `endAccess()` must always be called for cleanup
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:87-98](), [src/m5_unit_component/adapter_i2c.cpp:188-204]()
+
+### Write Transaction Implementations
+
+The `AdapterI2C` class supports three write patterns, each overloaded for 8-bit register, 16-bit register, or no register.
 
 #### 1. Data-Only Write
+
+**WireImpl Implementation (adapter_i2c.cpp:100-104):**
 ```cpp
-writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)
+m5::hal::error::error_t WireImpl::writeWithTransaction(const uint8_t* data, const size_t len,
+                                                       const uint32_t stop)
+{
+    return write_with_transaction(_addr, data, len, stop);
+}
 ```
-Writes raw data bytes without a register address.
+
+Calls internal helper `write_with_transaction(_addr, data, len, stop)` which performs:
+```
+Wire.setClock(_clock)
+Wire.beginTransmission(_addr)
+Wire.write(data, len)
+ret = Wire.endTransmission(stop)
+```
+
+**BusImpl Implementation (adapter_i2c.cpp:206-225):**
+Uses M5HAL monad chain with optional STOP condition.
 
 #### 2. 8-bit Register Write
+
+**WireImpl Implementation (adapter_i2c.cpp:106-122):**
 ```cpp
-writeWithTransaction(uint8_t reg, const uint8_t* data, size_t len, uint32_t stop)
+m5::hal::error::error_t WireImpl::writeWithTransaction(const uint8_t reg, const uint8_t* data,
+                                                       const size_t len, const uint32_t stop)
+{
+    assert(_addr);
+    _wire->setClock(_clock);
+    _wire->beginTransmission(_addr);
+    _wire->write(reg);  // 1-byte register
+    if (data && len) {
+        _wire->write(data, len);
+    }
+    auto ret = _wire->endTransmission(stop);
+    return (ret == 0) ? m5::hal::error::error_t::OK : m5::hal::error::error_t::I2C_BUS_ERROR;
+}
 ```
-Writes register address (1 byte) followed by data bytes.
+
+Writes register byte, then optional data payload, then conditional STOP.
 
 #### 3. 16-bit Register Write
+
+**WireImpl Implementation (adapter_i2c.cpp:124-141):**
 ```cpp
-writeWithTransaction(uint16_t reg, const uint8_t* data, size_t len, uint32_t stop)
+m5::hal::error::error_t WireImpl::writeWithTransaction(const uint16_t reg, const uint8_t* data,
+                                                       const size_t len, const uint32_t stop)
+{
+    assert(_addr);
+    _wire->setClock(_clock);
+    m5::types::big_uint16_t r(reg);  // Convert to big-endian
+    _wire->beginTransmission(_addr);
+    _wire->write(r.data(), r.size());  // Write 2 bytes MSB first
+    if (data && len) {
+        _wire->write(data, len);
+    }
+    auto ret = _wire->endTransmission(stop);
+    return (ret == 0) ? m5::hal::error::error_t::OK : m5::hal::error::error_t::I2C_BUS_ERROR;
+}
 ```
-Writes register address (2 bytes, MSB first) followed by data bytes.
+
+Uses `m5::types::big_uint16_t` to ensure big-endian byte order (MSB first).
 
 **Stop Condition Parameter:**
-- `0` - Do not send STOP (for repeated start)
-- Non-zero - Send STOP after transaction
+- `0` or `false` - Do not send STOP (repeated start scenario)
+- Non-zero or `true` - Send STOP after transaction
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:119-124](), [src/m5_unit_component/adapter_i2c.hpp:154-160]()
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:100-141](), [src/m5_unit_component/adapter_i2c.cpp:206-281]()
 
 ### Special Transaction Methods
 
 #### General Call
+
+Broadcasts data to all I2C devices on the bus using the general call address (0x00).
+
+**WireImpl Implementation (adapter_i2c.cpp:148-151):**
 ```cpp
-m5::hal::error::error_t generalCall(const uint8_t* data, const size_t len)
+m5::hal::error::error_t WireImpl::generalCall(const uint8_t* data, const size_t len)
+{
+    return write_with_transaction(0x00, data, len, true);
+}
 ```
-Broadcasts data to all devices on the bus using the I2C general call address (0x00).
+
+**BusImpl Implementation (adapter_i2c.cpp:283-288):**
+```cpp
+m5::hal::error::error_t BusImpl::generalCall(const uint8_t* data, const size_t len)
+{
+    m5::hal::bus::I2CMasterAccessConfig gcfg = _access_cfg;
+    gcfg.i2c_addr = 0x00;
+    return write_with_transaction(gcfg, data, len, true);
+}
+```
+
+Creates temporary config with address 0x00 for broadcast.
 
 #### Wakeup
-```cpp
-m5::hal::error::error_t wakeup()
-```
-Sends a wakeup signal to the device. Implementation varies:
-- **WireImpl**: Writes single 0x00 byte without STOP
-- **BusImpl**: Uses M5HAL's wakeup transaction
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:126-127](), [src/m5_unit_component/adapter_i2c.hpp:161-162]()
+Sends a wakeup pulse to the device (write with no data, typically to exit low-power mode).
+
+**WireImpl Implementation (adapter_i2c.cpp:153-156):**
+```cpp
+m5::hal::error::error_t WireImpl::wakeup()
+{
+    return write_with_transaction(_addr, nullptr, 0, true);
+}
+```
+
+Writes nothing but sends START + address + STOP sequence.
+
+**BusImpl Implementation (adapter_i2c.cpp:290-293):**
+```cpp
+m5::hal::error::error_t BusImpl::wakeup()
+{
+    return write_with_transaction(_access_cfg, nullptr, 0, true);
+}
+```
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:148-156](), [src/m5_unit_component/adapter_i2c.cpp:283-293]()
 
 ## Pin Management
 
@@ -489,78 +759,146 @@ Units.add(*unit, i2c_bus.value());  // Creates BusImpl internally
 
 ## Adapter Duplication
 
-The `duplicate()` method creates a new `AdapterI2C` instance sharing the same communication interface but with a different device address. This is essential for hub components managing multiple child devices.
+The `duplicate(uint8_t addr)` method creates a new `AdapterI2C` instance that shares the same underlying Wire/Bus but uses a different device address. This is essential for hub components that multiplex multiple I2C devices.
+
+**Adapter Duplication Flow for Hub Components**
 
 ```mermaid
 graph TB
-    ParentAdapter["Parent AdapterI2C<br/>addr: 0x70<br/>WireImpl(_wire)"]
-    
-    subgraph "Duplication Process"
-        DuplicateCall["parent_adapter->duplicate(0x38)"]
-        ImplDuplicate["impl()->duplicate(0x38)"]
-        NewImpl["new WireImpl<br/>Same _wire pointer<br/>New addr: 0x38"]
-        NewAdapter["new AdapterI2C<br/>Wraps new WireImpl"]
+    subgraph Parent["Parent Hub Component"]
+        ParentAdapter["shared_ptr~AdapterI2C~<br/>_addr = 0x70<br/>WireImpl(_wire = &Wire)"]
     end
     
-    ChildAdapter["Child AdapterI2C<br/>addr: 0x38<br/>WireImpl(_wire)"]
+    subgraph Duplication["Component::ensure_adapter(ch)"]
+        EnsureCall["hub->ensure_adapter(channel)"]
+        DuplicateCall["_adapter->duplicate(child_addr)"]
+        ImplDuplicate["impl()->duplicate(child_addr)"]
+        CreateImpl["new WireImpl(_wire, child_addr, _clock)"]
+        WrapAdapter["new AdapterI2C()<br/>ptr->_impl.reset(new_impl)"]
+    end
     
-    SharedWire["Shared TwoWire* _wire"]
+    subgraph Children["Child Components"]
+        Child1["shared_ptr~AdapterI2C~<br/>_addr = 0x38<br/>WireImpl(_wire = &Wire)"]
+        Child2["shared_ptr~AdapterI2C~<br/>_addr = 0x44<br/>WireImpl(_wire = &Wire)"]
+    end
     
-    ParentAdapter --> DuplicateCall
+    subgraph SharedResource["Shared Resource"]
+        SharedWire["TwoWire Wire<br/>Single physical I2C bus"]
+    end
+    
+    ParentAdapter --> EnsureCall
+    EnsureCall --> DuplicateCall
     DuplicateCall --> ImplDuplicate
-    ImplDuplicate --> NewImpl
-    NewImpl --> NewAdapter
-    NewAdapter --> ChildAdapter
+    ImplDuplicate --> CreateImpl
+    CreateImpl --> WrapAdapter
+    WrapAdapter --> Child1
+    WrapAdapter --> Child2
     
-    ParentAdapter --> SharedWire
-    ChildAdapter --> SharedWire
+    ParentAdapter -.shares.-> SharedWire
+    Child1 -.shares.-> SharedWire
+    Child2 -.shares.-> SharedWire
 ```
 
-**Method Signature:**
+**AdapterI2C::duplicate() Implementation (adapter_i2c.cpp:347-359):**
+
 ```cpp
-Adapter* duplicate(const uint8_t addr) override
+Adapter* AdapterI2C::duplicate(const uint8_t addr)
+{
+    auto ptr = new AdapterI2C();  // Empty adapter
+    if (ptr) {
+        ptr->_impl.reset(impl()->duplicate(addr));  // Duplicate impl with new addr
+        if (ptr->_impl) {
+            return ptr;
+        }
+        delete ptr;
+    }
+    M5_LIB_LOGE("Failed to duplicate");
+    return nullptr;
+}
 ```
 
-**Implementation Details:**
-- **WireImpl**: Creates new `WireImpl` with same `_wire` pointer, new address [src/m5_unit_component/adapter_i2c.hpp:125]()
-- **BusImpl**: Creates new `BusImpl` with same `_bus` pointer, new address [src/m5_unit_component/adapter_i2c.hpp:152]()
-- Both implementations share the underlying communication interface
-- Each duplicate maintains independent address, clock settings, and pin backups
+**WireImpl::duplicate() Implementation (adapter_i2c.cpp:143-146):**
 
-**Use Case:**
-Hub components (e.g., PaHub2) create duplicates for each child sensor connected to different I2C addresses or hub channels.
+```cpp
+AdapterI2C::I2CImpl* WireImpl::duplicate(const uint8_t addr)
+{
+    return new WireImpl(*_wire, addr, _clock);  // Same Wire, new address
+}
+```
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:80-83](), [src/m5_unit_component/adapter_i2c.hpp:125](), [src/m5_unit_component/adapter_i2c.hpp:152](), [src/m5_unit_component/adapter_i2c.hpp:218]()
+**BusImpl::duplicate() Implementation (adapter_i2c.cpp:183-186):**
+
+```cpp
+AdapterI2C::I2CImpl* BusImpl::duplicate(const uint8_t addr)
+{
+    return new BusImpl(_bus, addr, _clock);  // Same Bus, new address
+}
+```
+
+Each duplicate:
+- Shares the same `_wire` or `_bus` pointer (no additional I2C bus initialization)
+- Has independent `_addr` for different device access
+- Has independent `_clock` setting (though usually same)
+- Has independent pin backup state
+
+**Use Cases:**
+- **PaHub/PaHub2**: Multiplexes 6 I2C channels, each child shares parent's adapter with channel-specific addressing
+- **Multi-sensor systems**: Multiple sensors on same I2C bus with different addresses
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:143-146](), [src/m5_unit_component/adapter_i2c.cpp:183-186](), [src/m5_unit_component/adapter_i2c.cpp:347-359](), [src/M5UnitComponent.hpp:526-529]()
 
 ## Error Handling
 
-All transaction methods return `m5::hal::error::error_t` enum values for consistent error reporting across implementations.
+All transaction methods return `m5::hal::error::error_t` enum for consistent error reporting.
 
-### Common Error Codes
+**Common M5HAL Error Codes**
 
-| Error Code | Value | Meaning |
-|------------|-------|---------|
-| `OK` | 0 | Transaction successful |
-| `TIMEOUT_ERROR` | - | Device did not respond (NACK) |
-| `BUSY_ERROR` | - | Bus is busy |
-| `INVALID_ARG_ERROR` | - | Invalid parameter |
-| `UNKNOWN_ERROR` | - | Unspecified error |
+| Error Code | Typical Meaning |
+|------------|-----------------|
+| `m5::hal::error::error_t::OK` | Transaction successful |
+| `m5::hal::error::error_t::I2C_BUS_ERROR` | I2C bus error (NACK, arbitration loss, etc.) |
+| `m5::hal::error::error_t::TIMEOUT_ERROR` | Device timeout / no ACK |
+| `m5::hal::error::error_t::INVALID_ARGUMENT` | Null pointer or invalid parameter |
+| `m5::hal::error::error_t::UNKNOWN_ERROR` | Unspecified error |
 
-### Implementation-Specific Behavior
+**WireImpl Error Mapping (adapter_i2c.cpp:117-121):**
 
-**WireImpl Error Detection:**
-- Uses `Wire.endTransmission()` return value:
-  - `0` = success → `OK`
-  - `1` = data too long → `INVALID_ARG_ERROR`
-  - `2` = NACK on address → `TIMEOUT_ERROR`
-  - `3` = NACK on data → `TIMEOUT_ERROR`
-  - `4` = other error → `UNKNOWN_ERROR`
-  
-**BusImpl Error Detection:**
-- Directly returns M5HAL transaction result
-- M5HAL provides more detailed error classification
+`Wire.endTransmission()` returns Arduino error codes which WireImpl maps to M5HAL errors:
 
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:118-127](), [src/m5_unit_component/adapter_i2c.hpp:153-162]()
+```cpp
+auto ret = _wire->endTransmission(stop);
+if (ret) {
+    M5_LIB_LOGE("%d endTransmission stop:%d", ret, stop);
+}
+return (ret == 0) ? m5::hal::error::error_t::OK : m5::hal::error::error_t::I2C_BUS_ERROR;
+```
+
+**Arduino Wire Error Codes → M5HAL Mapping:**
+
+| Arduino `endTransmission()` | M5HAL Error |
+|-----------------------------|-------------|
+| `0` - Success | `OK` |
+| `1` - Data too long | `I2C_BUS_ERROR` |
+| `2` - NACK on address | `I2C_BUS_ERROR` |
+| `3` - NACK on data | `I2C_BUS_ERROR` |
+| `4` - Other error | `I2C_BUS_ERROR` |
+
+WireImpl simplifies Arduino's 5 error states to binary OK/ERROR for consistency.
+
+**BusImpl Error Handling:**
+
+BusImpl directly returns M5HAL error codes from the transaction monad chain. The `expected` monad propagates the first error encountered:
+
+```cpp
+auto result = trans->startRead()
+    .and_then([&]() { return trans->read(data, len); })
+    .and_then([&](size_t&&) { return trans->stop(); });
+return result.error_or(eresult);
+```
+
+If any step fails, the chain short-circuits and returns the error.
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:87-171](), [src/m5_unit_component/adapter_i2c.cpp:188-319]()
 
 ## Usage Examples
 

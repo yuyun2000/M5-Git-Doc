@@ -9,12 +9,21 @@ The following files were used as context for generating this wiki page:
 
 - [library.json](library.json)
 - [library.properties](library.properties)
-- [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
-- [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
+- [src/M5UnitComponent.cpp](src/M5UnitComponent.cpp)
+- [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
+- [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
+- [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
 - [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
 - [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
+- [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
+- [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
+- [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
-- [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
+- [src/m5_unit_component/pin.cpp](src/m5_unit_component/pin.cpp)
+- [src/m5_unit_component/pin.hpp](src/m5_unit_component/pin.hpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
@@ -22,500 +31,668 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This document explains the adapter pattern implementation in M5UnitUnified, which provides a unified interface for three communication protocols (I2C, GPIO/RMT, UART) while abstracting differences between Arduino and M5HAL APIs. The adapter layer enables components to communicate with hardware without knowing which underlying library (Arduino Wire, M5HAL Bus, HardwareSerial) is being used.
+The Adapter Pattern in M5UnitUnified provides a unified abstraction layer for hardware communication protocols (I2C, GPIO, UART, SPI), enabling Components to communicate with devices without depending on specific hardware libraries. This pattern allows the library to support multiple backend implementations (Arduino Wire, M5HAL Bus, ESP-IDF drivers) through a single interface.
 
-For information about how components use adapters, see [Component System](#3.1). For information about adapter sharing in hub topologies, see [Parent-Child Hierarchies](#3.4). For protocol-specific details, see [Communication Protocols](#4).
+For information about how Components use adapters, see [Component System](#3.1). For protocol-specific implementation details, see [Communication Protocols](#4).
 
-## Adapter Architecture Overview
+---
 
-The adapter pattern in M5UnitUnified uses a **pointer-to-implementation (pimpl)** idiom with runtime polymorphism. Each `Adapter` object contains a `std::shared_ptr<Adapter::Impl>` that points to a concrete implementation. This design allows:
+## Design Overview
 
-1. **Runtime selection** between Arduino and M5HAL implementations
-2. **Zero-cost abstraction** - no virtual calls in component code
-3. **Adapter sharing** via `std::shared_ptr` among multiple components
-4. **Implementation switching** without recompiling component code
+The adapter architecture uses the **Pimpl (Pointer to Implementation)** pattern combined with polymorphism to achieve:
 
-### Adapter Class Hierarchy
+1. **Decoupling**: Components depend on abstract `Adapter` interface, not concrete hardware libraries
+2. **Multiple Backends**: Each protocol supports different backend implementations (e.g., Arduino Wire vs M5HAL Bus for I2C)
+3. **Shared Ownership**: Multiple components can share a single adapter via `std::shared_ptr` (critical for hub scenarios)
+4. **Runtime Flexibility**: Backend selection happens at adapter creation time
+5. **Type Safety**: Type enum and template-based casting prevent misuse
+
+**Pimpl Pattern Structure**
 
 ```mermaid
 classDiagram
     class Adapter {
-        +Type type
-        #shared_ptr~Impl~ _impl
-        +Adapter(Type, Impl*)
-        +duplicate(address) Adapter*
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
+        -Type _type
+        -unique_ptr~Impl~ _impl
+        +type() Type
+        +readWithTransaction()
+        +writeWithTransaction()
+        +pinModeRX()
+        +pinModeTX()
+        +beginTransaction()
+        +endTransaction()
     }
     
-    class AdapterBase_Impl {
+    class Impl {
         <<abstract>>
-        +readWithTransaction(data, len)* error_t
-        +writeWithTransaction(data, len, stop)* error_t
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
+        +generalCall() error_t
+        +pinModeRX() error_t
+        +pinModeTX() error_t
     }
     
     class AdapterI2C {
         +address() uint8_t
-        +setAddress(addr)
-        +clock() uint32_t
-        +setClock(clock)
-        +scl() int16_t
-        +sda() int16_t
-        +duplicate(addr) Adapter*
+        +setAddress()
+        +duplicate() Adapter*
     }
     
     class I2CImpl {
-        <<abstract>>
         #_addr uint8_t
         #_clock uint32_t
-        +address() uint8_t
-        +setAddress(addr)
-        +clock() uint32_t
-        +setClock(clock)
-        +duplicate(addr)* I2CImpl*
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
     }
     
     class WireImpl {
-        -_wire* TwoWire
-        -_sda int16_t
-        -_scl int16_t
-        +WireImpl(wire, addr, clock)
-        +getWire() TwoWire*
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
+        -TwoWire* _wire
+        -int16_t _sda
+        -int16_t _scl
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
     }
     
     class BusImpl {
-        -_bus* Bus
-        -_access_cfg I2CMasterAccessConfig
-        +BusImpl(bus, addr, clock)
-        +getBus() Bus*
-        +setClock(clock)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
+        -Bus* _bus
+        -I2CMasterAccessConfig _access_cfg
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
     }
     
-    class AdapterGPIO {
-        +in() int16_t
-        +out() int16_t
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
-    }
-    
-    class GPIOImpl {
-        <<abstract>>
-        #_in int16_t
-        #_out int16_t
-    }
-    
-    class GPIOImplV1 {
-        +GPIOImplV1(in, out)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
-    }
-    
-    class GPIOImplV2 {
-        +GPIOImplV2(in, out)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
-    }
-    
-    class AdapterUART {
-        +flush()
-        +flushRX()
-        +setTimeout(ms)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
-    }
-    
-    class SerialImpl {
-        -_serial* HardwareSerial
-        +SerialImpl(serial)
-        +flush()
-        +flushRX()
-        +setTimeout(ms)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
-    }
-    
-    Adapter o-- AdapterBase_Impl : "_impl"
+    Adapter *-- Impl : owns via unique_ptr
     AdapterI2C --|> Adapter
-    AdapterGPIO --|> Adapter
-    AdapterUART --|> Adapter
-    
-    I2CImpl --|> AdapterBase_Impl
+    AdapterI2C *-- I2CImpl : uses
+    I2CImpl --|> Impl
     WireImpl --|> I2CImpl
     BusImpl --|> I2CImpl
-    AdapterI2C o-- I2CImpl : "impl()"
-    
-    GPIOImpl --|> AdapterBase_Impl
-    GPIOImplV1 --|> GPIOImpl
-    GPIOImplV2 --|> GPIOImpl
-    AdapterGPIO o-- GPIOImpl
-    
-    SerialImpl --|> AdapterBase_Impl
-    AdapterUART o-- SerialImpl
 ```
 
-**Sources:** [src/m5_unit_component/adapter_base.hpp](), [src/m5_unit_component/adapter_i2c.hpp:25-247](), [src/m5_unit_component/adapter_uart.hpp](), [src/m5_unit_component/adapter_gpio_v1.hpp](), [src/m5_unit_component/adapter_gpio_v2.hpp]()
+**Sources:** [src/m5_unit_component/adapter_base.hpp:10-253](), [src/m5_unit_component/adapter_i2c.hpp:10-247]()
 
-## Adapter Type System
+---
 
-The `Adapter` base class defines three communication types via an enumeration:
+## Adapter Base Class
 
-| Type | Protocol | Use Case |
-|------|----------|----------|
-| `Adapter::Type::I2C` | I2C bus communication | Sensors with I2C interface (SCD40, SHT30, ADS1115, etc.) |
-| `Adapter::Type::GPIO` | GPIO with RMT peripheral | Units requiring pulse timing (WS2812, DHT11/22, etc.) |
-| `Adapter::Type::UART` | Serial UART communication | Units with serial interface (GPS, fingerprint readers, etc.) |
+The `Adapter` class provides the abstract interface for all communication protocols. It uses a nested `Impl` class to implement the Pimpl pattern.
 
-The type is stored in each `Adapter` instance and can be queried via the `type()` method. This allows components to verify they received the correct adapter type during initialization.
-
-**Sources:** [src/m5_unit_component/adapter_base.hpp]()
-
-## I2C Adapter Implementation Selection
-
-The `AdapterI2C` class provides dual implementation paths that are selected at construction time based on the parameter type passed by the application.
-
-### I2C Implementation Selection Logic
-
-```mermaid
-graph TB
-    UserCode["User Code"]
-    
-    UnitUnified["UnitUnified::add()"]
-    
-    CheckParam{"Parameter<br/>Type?"}
-    
-    CreateWire["new AdapterI2C(Wire, addr, clock)<br/>↓<br/>new WireImpl(wire, addr, clock)"]
-    
-    CreateBus["new AdapterI2C(bus, addr, clock)<br/>↓<br/>new BusImpl(bus, addr, clock)"]
-    
-    WireImpl["WireImpl"]
-    WireAPI["Arduino TwoWire API<br/>wire->beginTransmission(addr)<br/>wire->write(data, len)<br/>wire->endTransmission(stop)<br/>wire->requestFrom(addr, len)<br/>wire->read()"]
-    
-    BusImpl["BusImpl"]
-    BusAPI["M5HAL Bus API<br/>bus->readWithTransaction(cfg, data, len)<br/>bus->writeWithTransaction(cfg, data, len, stop)"]
-    
-    I2CHardware["I2C Hardware<br/>Peripheral"]
-    
-    UserCode -->|"Units.add(unit, Wire)"| UnitUnified
-    UserCode -->|"Units.add(unit, bus)"| UnitUnified
-    
-    UnitUnified --> CheckParam
-    
-    CheckParam -->|"TwoWire&"| CreateWire
-    CheckParam -->|"Bus*"| CreateBus
-    
-    CreateWire --> WireImpl
-    CreateBus --> BusImpl
-    
-    WireImpl --> WireAPI
-    BusImpl --> BusAPI
-    
-    WireAPI --> I2CHardware
-    BusAPI --> I2CHardware
-```
-
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:101-136](), [src/m5_unit_component/adapter_i2c.hpp:139-171](), [src/m5_unit_component/adapter_i2c.hpp:174-179]()
-
-### WireImpl: Arduino TwoWire Implementation
-
-The `WireImpl` class wraps Arduino's `TwoWire` interface. It stores a pointer to the `TwoWire` instance and captures the SDA/SCL pin numbers during construction.
-
-**Key Methods:**
-- `WireImpl(TwoWire& wire, uint8_t addr, uint32_t clock)` - Constructor captures wire reference and pin numbers
-- `readWithTransaction(uint8_t* data, size_t len)` - Performs `requestFrom()` and `read()` operations
-- `writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)` - Performs `beginTransmission()`, `write()`, and `endTransmission()`
-- `writeWithTransaction(uint8_t reg, ...)` - Overloads for register-based writes
-- `duplicate(uint8_t addr)` - Creates new `WireImpl` with different address but same wire instance
-
-**Implementation Details:**
-The `writeWithTransaction()` methods use a helper function `write_with_transaction()` that handles the Arduino I2C transaction sequence. The `stop` parameter controls whether a STOP condition is sent, enabling repeated-start sequences.
-
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:101-136](), [src/m5_unit_component/adapter_i2c.cpp]()
-
-### BusImpl: M5HAL Bus Implementation
-
-The `BusImpl` class wraps M5HAL's `Bus` interface, storing a pointer to the `Bus` and maintaining an `I2CMasterAccessConfig` structure for each transaction.
-
-**Key Methods:**
-- `BusImpl(m5::hal::bus::Bus* bus, uint8_t addr, uint32_t clock)` - Constructor initializes access configuration
-- `setClock(uint32_t clock)` - Updates both `_clock` and `_access_cfg.freq`
-- `readWithTransaction(uint8_t* data, size_t len)` - Calls `bus->readWithTransaction(cfg, data, len)`
-- `writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)` - Calls `bus->writeWithTransaction(cfg, data, len, stop)`
-- `duplicate(uint8_t addr)` - Creates new `BusImpl` with different address but same bus instance
-
-**Implementation Details:**
-The `_access_cfg` structure is populated with the device address and clock frequency during construction. Each transaction method passes this configuration to the underlying M5HAL Bus methods.
-
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:139-171](), [src/m5_unit_component/adapter_i2c.cpp]()
-
-### I2C Adapter Duplication Mechanism
-
-Both implementations support the `duplicate(uint8_t addr)` method, which creates a new adapter instance sharing the same underlying hardware (Wire or Bus) but with a different I2C address. This is essential for components that need to communicate with multiple devices on the same bus or for hub devices that manage child components.
-
-```mermaid
-sequenceDiagram
-    participant Component as "Component"
-    participant Adapter as "AdapterI2C"
-    participant Impl as "WireImpl/BusImpl"
-    participant NewImpl as "New WireImpl/BusImpl"
-    
-    Component->>Adapter: duplicate(newAddr)
-    Adapter->>Impl: duplicate(newAddr)
-    
-    alt WireImpl
-        Impl->>NewImpl: new WireImpl(same wire, newAddr, same clock)
-    else BusImpl
-        Impl->>NewImpl: new BusImpl(same bus, newAddr, same clock)
-    end
-    
-    NewImpl-->>Impl: return new impl
-    Impl-->>Adapter: return new impl
-    Adapter->>Adapter: Create new AdapterI2C with new impl
-    Adapter-->>Component: return new adapter
-    
-    Note over Component,NewImpl: Both adapters share same Wire/Bus hardware
-```
-
-**Sources:** [src/m5_unit_component/adapter_i2c.hpp:80-83](), [src/m5_unit_component/adapter_i2c.cpp]()
-
-## GPIO Adapter Implementation Selection
-
-The `AdapterGPIO` class provides dual implementation paths selected at **compile time** based on the ESP-IDF version. The selection is controlled by conditional compilation directives in [src/m5_unit_component/adapter.hpp:17-21]().
-
-### GPIO Version Detection and Selection
+### Type System
 
 ```mermaid
 graph LR
-    CompileTime["Compile Time"]
+    subgraph "Adapter::Type enum"
+        Unknown["Unknown (0)"]
+        I2C["I2C (1)"]
+        GPIO["GPIO (2)"]
+        UART["UART (3)"]
+        SPI["SPI (4)"]
+    end
     
-    VersionCheck{"M5_UNIT_UNIFIED_USING_RMT_V2<br/>defined?"}
+    subgraph "Type Checking"
+        asAdapter["Component::asAdapter&lt;T&gt;()"]
+        type_check["if (adapter-&gt;type() == Type::I2C)"]
+    end
     
-    IncludeV2["#include adapter_gpio_v2.hpp"]
-    IncludeV1["#include adapter_gpio_v1.hpp"]
-    
-    GPIOImplV2["GPIOImplV2<br/>ESP-IDF 5.x RMT API<br/>rmt_new_tx_channel()<br/>rmt_new_rx_channel()<br/>rmt_transmit()<br/>rmt_receive()"]
-    
-    GPIOImplV1["GPIOImplV1<br/>ESP-IDF 4.x RMT API<br/>rmt_config()<br/>rmt_driver_install()<br/>rmt_write_items()<br/>rmt_read_items()"]
-    
-    RMTHardware["RMT Peripheral<br/>Pulse Timing"]
-    
-    CompileTime --> VersionCheck
-    
-    VersionCheck -->|"Yes"| IncludeV2
-    VersionCheck -->|"No"| IncludeV1
-    
-    IncludeV2 --> GPIOImplV2
-    IncludeV1 --> GPIOImplV1
-    
-    GPIOImplV2 --> RMTHardware
-    GPIOImplV1 --> RMTHardware
+    I2C --> asAdapter
+    GPIO --> asAdapter
+    UART --> asAdapter
+    SPI --> asAdapter
+    asAdapter --> type_check
 ```
 
-**Sources:** [src/m5_unit_component/adapter.hpp:17-21](), [src/m5_unit_component/adapter_gpio_v1.hpp](), [src/m5_unit_component/adapter_gpio_v2.hpp]()
+**Sources:** [src/m5_unit_component/adapter_base.hpp:27-33]()
 
-### GPIO Implementation Characteristics
+### Interface Methods
 
-| Implementation | ESP-IDF Version | RMT API Style | Channel Management |
-|----------------|-----------------|---------------|-------------------|
-| `GPIOImplV1` | 4.x and earlier | Legacy driver API | Static channel allocation |
-| `GPIOImplV2` | 5.x and later | New driver API | Dynamic handle-based allocation |
+| Method Category | Methods | Return Type | Default Behavior |
+|----------------|---------|-------------|------------------|
+| **I2C R/W** | `readWithTransaction()`, `writeWithTransaction()`, `generalCall()` | `m5::hal::error::error_t` | `UNKNOWN_ERROR` |
+| **GPIO RX** | `pinModeRX()`, `writeDigitalRX()`, `readDigitalRX()`, `writeAnalogRX()`, `readAnalogRX()`, `pulseInRX()` | `m5::hal::error::error_t` | `UNKNOWN_ERROR` |
+| **GPIO TX** | `pinModeTX()`, `writeDigitalTX()`, `readDigitalTX()`, `writeAnalogTX()`, `readAnalogTX()`, `pulseInTX()` | `m5::hal::error::error_t` | `UNKNOWN_ERROR` |
+| **Transaction** | `beginTransaction()`, `endTransaction()` | `void` | No-op |
 
-Both implementations provide the same interface to components:
-- `readWithTransaction(uint8_t* data, size_t len)` - Read pulse timing data via RMT
-- `writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)` - Write pulse timing data via RMT
-- `in()` - Return input GPIO pin number
-- `out()` - Return output GPIO pin number
+All protocol-specific methods are defined in the base `Impl` class but return `UNKNOWN_ERROR` by default. Derived classes override only the methods relevant to their protocol.
 
-For detailed information about RMT version handling, see [ESP-IDF Version Handling](#10.2).
+**Sources:** [src/m5_unit_component/adapter_base.hpp:35-116]()
 
-**Sources:** [src/m5_unit_component/adapter_gpio_v1.hpp](), [src/m5_unit_component/adapter_gpio_v2.hpp]()
+### Transaction Guard
 
-## UART Adapter Implementation
+The `transaction_guard` RAII helper manages begin/end transaction pairs:
 
-The `AdapterUART` class provides a single implementation path using Arduino's `HardwareSerial` interface through the `SerialImpl` class.
+```cpp
+// From adapter_base.hpp:239-249
+struct transaction_guard {
+    explicit transaction_guard(Adapter* ad) : _ad{ad} {
+        _ad->beginTransaction();
+    }
+    ~transaction_guard() {
+        _ad->endTransaction();
+    }
+    Adapter* _ad{};
+};
+```
 
-### SerialImpl: HardwareSerial Wrapper
+This ensures `endTransaction()` is always called, even if exceptions occur.
+
+**Sources:** [src/m5_unit_component/adapter_base.hpp:239-249]()
+
+---
+
+## I2C Adapter Implementations
+
+`AdapterI2C` provides two backend implementations for I2C communication.
+
+### Implementation Class Hierarchy
 
 ```mermaid
 classDiagram
-    class AdapterUART {
-        +AdapterUART(serial)
-        +flush()
-        +flushRX()
-        +setTimeout(ms)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
+    class Adapter {
+        <<base>>
     }
     
-    class SerialImpl {
-        -_serial* HardwareSerial
-        +SerialImpl(serial)
-        +flush()
-        +flushRX()
-        +setTimeout(ms)
-        +readWithTransaction(data, len) error_t
-        +writeWithTransaction(data, len, stop) error_t
+    class AdapterI2C {
+        -pin_backup_t _backupSCL
+        -pin_backup_t _backupSDA
+        +AdapterI2C(TwoWire&)
+        +AdapterI2C(Bus*)
+        +address() uint8_t
+        +clock() uint32_t
+        +duplicate() Adapter*
+        +pushPin() bool
+        +popPin() bool
     }
     
-    class HardwareSerial {
-        <<Arduino>>
-        +write(data, len) size_t
-        +readBytes(data, len) size_t
-        +flush()
-        +setTimeout(ms)
-        +available() int
-        +read() int
+    class I2CImpl {
+        #uint8_t _addr
+        #uint32_t _clock
+        +address() uint8_t
+        +begin() bool
+        +end() bool
+        +wakeup() error_t
+        +duplicate() I2CImpl*
     }
     
-    AdapterUART o-- SerialImpl : "_impl"
-    SerialImpl --> HardwareSerial : "_serial"
+    class WireImpl {
+        -TwoWire* _wire
+        -int16_t _sda
+        -int16_t _scl
+        +getWire() TwoWire*
+        +scl() int16_t
+        +sda() int16_t
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
+    }
+    
+    class BusImpl {
+        -Bus* _bus
+        -I2CMasterAccessConfig _access_cfg
+        +getBus() Bus*
+        +readWithTransaction() error_t
+        +writeWithTransaction() error_t
+    }
+    
+    Adapter <|-- AdapterI2C
+    AdapterI2C o-- I2CImpl
+    I2CImpl <|-- WireImpl
+    I2CImpl <|-- BusImpl
 ```
 
-**Key Methods:**
-- `SerialImpl(HardwareSerial& serial)` - Constructor stores reference to serial instance
-- `readWithTransaction(uint8_t* data, size_t len)` - Calls `serial->readBytes(data, len)` with timeout
-- `writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)` - Calls `serial->write(data, len)` (stop parameter unused)
-- `flush()` - Waits for transmission to complete via `serial->flush()`
-- `flushRX()` - Discards all pending received data
-- `setTimeout(uint32_t ms)` - Sets read timeout for blocking operations
+**Sources:** [src/m5_unit_component/adapter_i2c.hpp:25-243]()
 
-**Implementation Details:**
-The `readWithTransaction()` method returns `error_t::OK` if the expected number of bytes was read, or `error_t::TIMEOUT_ERROR` if fewer bytes were received. The `stop` parameter in `writeWithTransaction()` is ignored since UART has no equivalent to I2C STOP conditions.
+### WireImpl: Arduino TwoWire Backend
 
-**Sources:** [src/m5_unit_component/adapter_uart.hpp](), [src/m5_unit_component/adapter_uart.cpp:25-62]()
+`WireImpl` wraps the standard Arduino `Wire` library:
 
-## Transaction-Based Communication Pattern
+**Pin Detection**: Uses GPIO register inspection to determine SDA/SCL pins
 
-All adapter implementations follow a **transaction-based pattern** where read and write operations are atomic, self-contained operations. This design simplifies error handling and enables protocol-level abstractions.
-
-### Transaction Method Signatures
-
-```mermaid
-graph TB
-    subgraph "Read Transaction"
-        ReadMethod["error_t readWithTransaction(uint8_t* data, size_t len)"]
-        ReadDesc["Reads len bytes into data buffer<br/>Returns OK or error code"]
-    end
-    
-    subgraph "Write Transaction"
-        WriteMethod1["error_t writeWithTransaction(const uint8_t* data, size_t len, uint32_t stop)"]
-        WriteMethod2["error_t writeWithTransaction(uint8_t reg, const uint8_t* data, size_t len, uint32_t stop)"]
-        WriteMethod3["error_t writeWithTransaction(uint16_t reg, const uint8_t* data, size_t len, uint32_t stop)"]
-        WriteDesc["Writes len bytes from data buffer<br/>Optional register address prefix<br/>stop controls I2C STOP condition<br/>Returns OK or error code"]
-    end
-    
-    subgraph "Special Transactions"
-        GeneralCall["error_t generalCall(const uint8_t* data, size_t len)"]
-        Wakeup["error_t wakeup()"]
-        SpecialDesc["generalCall: I2C broadcast to address 0x00<br/>wakeup: Sends wakeup pulse"]
-    end
-    
-    ReadMethod --> ReadDesc
-    WriteMethod1 --> WriteDesc
-    WriteMethod2 --> WriteDesc
-    WriteMethod3 --> WriteDesc
-    GeneralCall --> SpecialDesc
-    Wakeup --> SpecialDesc
+```cpp
+// From adapter_i2c.cpp:65-72
+AdapterI2C::WireImpl::WireImpl(TwoWire& wire, const uint8_t addr, const uint32_t clock)
+    : AdapterI2C::I2CImpl(addr, clock), _wire(&wire)
+{
+    uint32_t w = (&wire != &Wire);
+    _sda       = search_pin_number(idx_table[w][0]);
+    _scl       = search_pin_number(idx_table[w][1]);
+    M5_LIB_LOGI("I2C SDA:%d, SCL:%d", _sda, _scl);
+}
 ```
 
-**Sources:** [src/m5_unit_component/adapter_base.hpp](), [src/m5_unit_component/adapter_i2c.hpp:118-127]()
+The `search_pin_number()` function reads the `GPIO.func_in_sel_cfg` register array to determine which physical pins are assigned to I2C peripherals.
 
-### Error Handling
+**Transaction Pattern**:
 
-All transaction methods return `m5::hal::error::error_t` values:
+```cpp
+// From adapter_i2c.cpp:106-122
+m5::hal::error::error_t AdapterI2C::WireImpl::writeWithTransaction(
+    const uint8_t reg, const uint8_t* data, const size_t len, const uint32_t stop)
+{
+    assert(_addr);
+    _wire->setClock(_clock);
+    
+    _wire->beginTransmission(_addr);
+    _wire->write(reg);
+    if (data && len) {
+        _wire->write(data, len);
+    }
+    auto ret = _wire->endTransmission(stop);
+    return (ret == 0) ? m5::hal::error::error_t::OK : m5::hal::error::error_t::I2C_BUS_ERROR;
+}
+```
 
-| Error Code | Meaning | Common Causes |
-|------------|---------|---------------|
-| `OK` | Transaction completed successfully | - |
-| `TIMEOUT_ERROR` | Transaction timed out | Device not responding, incorrect address, bus conflict |
-| `NACK_ERROR` | Device sent NACK | Invalid register address, device busy |
-| `BUS_ERROR` | Bus error condition | SDA/SCL line stuck, electrical issue |
-| `UNKNOWN_ERROR` | Unspecified error | Implementation-specific failure |
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:21-172]()
 
-Components check the return value of transaction methods and handle errors appropriately, typically by setting their `_updated` flag to false and returning early from `update()`.
+### BusImpl: M5HAL Backend
 
-**Sources:** [src/m5_unit_component/adapter_base.hpp](), M5HAL library
+`BusImpl` wraps M5HAL's `m5::hal::bus::Bus` interface, which uses C++ Expected monad pattern for error handling:
 
-## Adapter Lifecycle and Ownership
+```cpp
+// From adapter_i2c.cpp:188-204
+m5::hal::error::error_t AdapterI2C::BusImpl::readWithTransaction(uint8_t* data, const size_t len)
+{
+    if (_bus && data) {
+        auto acc = _bus->beginAccess(_access_cfg);
+        if (acc) {
+            auto trans  = acc.value();
+            auto result = trans->startRead().and_then([&trans, &data, &len]() {
+                return trans->read(data, len).and_then([&trans](size_t&&) { 
+                    return trans->stop(); 
+                });
+            });
+            // Clean-up must be called
+            auto eresult = this->_bus->endAccess(std::move(trans));
+            return result.error_or(eresult);
+        }
+        return acc.error();
+    }
+    return m5::hal::error::error_t::INVALID_ARGUMENT;
+}
+```
 
-Adapters are managed through `std::shared_ptr<Adapter>` to enable sharing among multiple components, particularly in hub topologies where child components share their parent's adapter.
+The M5HAL API uses `and_then()` chaining to handle errors at each step of the transaction.
 
-### Adapter Creation and Assignment Flow
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:175-319]()
+
+### I2C Adapter Creation Flow
 
 ```mermaid
 sequenceDiagram
-    participant App as "Application"
-    participant Units as "UnitUnified"
-    participant Component as "Component"
-    participant Adapter as "Adapter"
+    participant C as "Component"
+    participant A as "AdapterI2C"
+    participant W as "WireImpl"
+    participant B as "BusImpl"
     
-    App->>Units: add(component, Wire/Bus/Serial)
+    Note over C: Component::assign(TwoWire& wire)
+    C->>A: new AdapterI2C(wire, addr, clock)
+    A->>W: new WireImpl(wire, addr, clock)
+    W->>W: search_pin_number() for SDA/SCL
+    W-->>A: WireImpl instance
+    A->>A: _impl.reset(WireImpl)
+    A-->>C: std::shared_ptr<AdapterI2C>
+    C->>C: _adapter = shared_ptr
     
-    alt Component has no adapter yet
-        Units->>Adapter: Create new Adapter(Wire/Bus/Serial)
-        Adapter-->>Units: shared_ptr<Adapter>
-        Units->>Component: assign(shared_ptr)
-        Component->>Component: _adapter = shared_ptr
-    else Component already has adapter
-        Note over Units,Component: Skip adapter assignment
-    end
-    
-    App->>Units: begin()
-    Units->>Component: begin()
-    Component->>Adapter: readWithTransaction() / writeWithTransaction()
-    
-    Note over Component,Adapter: shared_ptr enables multiple components<br/>to share same adapter instance
+    Note over C: Component::assign(Bus* bus)
+    C->>A: new AdapterI2C(bus, addr, clock)
+    A->>B: new BusImpl(bus, addr, clock)
+    B->>B: Initialize _access_cfg
+    B-->>A: BusImpl instance
+    A->>A: _impl.reset(BusImpl)
+    A-->>C: std::shared_ptr<AdapterI2C>
+    C->>C: _adapter = shared_ptr
 ```
 
-**Sources:** [src/m5_unit_component/component.hpp](), [src/m5_unit_component/unit_unified.hpp]()
+**Sources:** [src/M5UnitComponent.cpp:136-178](), [src/m5_unit_component/adapter_i2c.cpp:322-345]()
 
-### Adapter Sharing in Parent-Child Relationships
+---
 
-When components form parent-child hierarchies (e.g., hub with attached sensors), all children receive a copy of the parent's `shared_ptr<Adapter>`. This ensures:
+## GPIO Adapter Implementations
 
-1. All components use the same underlying hardware interface
-2. Reference counting prevents premature adapter destruction
-3. Children can perform independent transactions without interfering with each other (assuming proper channel selection)
+`AdapterGPIO` provides digital/analog I/O and pulse measurement via ESP-IDF's RMT peripheral. The library conditionally compiles either RMT v1 or v2 implementations based on ESP-IDF version.
 
-For details on how channel selection coordinates access, see [Parent-Child Hierarchies](#3.4).
-
-**Sources:** [src/m5_unit_component/component.hpp](), [src/m5_unit_component/component.cpp]()
-
-## Testing Adapter Implementations
-
-The GoogleTest framework provides specialized base classes for testing components with different adapter types: `ComponentTestBase` for I2C, `GPIOComponentTestBase` for GPIO, and `UARTComponentTestBase` for UART.
-
-### Parameterized Adapter Testing
+### RMT Version Selection
 
 ```mermaid
-graph TB
-    TestSuite["Test Suite"]
+graph TD
+    Check{"M5_UNIT_UNIFIED_USING_RMT_V2<br/>defined?"}
+    Check -->|Yes| V2["#include adapter_gpio_v2.hpp<br/>Uses driver/rmt_tx.h<br/>Uses driver/rmt_rx.h<br/>Channel auto-allocation<br/>DMA support"]
+    Check -->|No| V1["#include adapter_gpio_v1.hpp<br/>Uses driver/rmt.h<br/>Manual channel bitmap<br/>Ring buffer for RX"]
     
-    TestParam{"Test<br/>Parameter"}
-    
-    UseWire["Create component with Wire<br/>ComponentTestBase creates<br/>AdapterI2C(Wire)"]
-    
-    UseHAL["Create component with Bus<br/>ComponentTestBase creates<br/>AdapterI2C(Bus)"]
-    
-    RunTest1["Run test with WireImpl"]
-    RunTest2["Run test with BusImpl"]
-    
-    Verify["Verify identical behavior<br/>across implementations"]
-    
-    TestSuite --> TestParam
-    TestParam -->|"Wire"| UseWire
-    TestParam -->|"HAL"| UseHAL
-    
-    UseWire --> RunTest1
-    UseHAL --> RunTest2
-    
-    RunTest1 --> Verify
-    RunTest2 --> Verify
+    V2 --> Compile["AdapterGPIO with RMT v2 API"]
+    V1 --> Compile
 ```
 
-The `ComponentTestBase::begin()` method checks the test parameter to determine whether to use `Wire` (Arduino) or `Bus` (M5HAL), enabling the same test to validate both implementation paths.
+**Sources:** [src/m5_unit_component/adapter.hpp:17-21](), [src/M5UnitUnified.hpp:21-24]()
 
-**Sources:** [src/googletest/test_template.hpp:86-100](), [src/googletest/test_template.hpp:142-161](), [src/googletest/test_template.hpp:203-213]()
+### Unified Configuration
+
+The `gpio::adapter_config_t` structure provides a unified configuration interface for both RMT versions:
+
+```mermaid
+classDiagram
+    class adapter_config_t {
+        Mode mode
+        rx_config_t rx
+        tx_config_t tx
+    }
+    
+    class config_t {
+        <<base>>
+        uint32_t tick_ns
+        gpio_num_t gpio_num
+        uint8_t mem_blocks
+        bool invert_signal
+        bool with_dma
+    }
+    
+    class rx_config_t {
+        uint16_t ring_buffer_size
+        uint16_t filter_ticks_threshold
+        uint16_t idle_ticks_threshold
+        bool filter_enabled
+    }
+    
+    class tx_config_t {
+        uint16_t loop_count
+        bool idle_output_enabled
+        bool idle_level_high
+        bool loop_enabled
+    }
+    
+    adapter_config_t *-- rx_config_t
+    adapter_config_t *-- tx_config_t
+    rx_config_t --|> config_t
+    tx_config_t --|> config_t
+```
+
+**Sources:** [src/m5_unit_component/types.hpp:78-111]()
+
+### GPIO Mode Enumeration
+
+| Mode | Value | Purpose |
+|------|-------|---------|
+| `Input` | 0 | Standard digital input |
+| `Output` | 1 | Standard digital output |
+| `Pullup` | 2 | Input with pull-up resistor |
+| `InputPullup` | 3 | Same as Pullup |
+| `Pulldown` | 4 | Input with pull-down resistor |
+| `InputPulldown` | 5 | Same as Pulldown |
+| `OpenDrain` | 6 | Open-drain output |
+| `OutputOpenDrain` | 7 | Same as OpenDrain |
+| `Analog` | 8 | Analog input/output |
+| `RmtRX` | 0x80 | RMT receive mode |
+| `RmtTX` | 0x81 | RMT transmit mode |
+| `RmtRXTX` | 0x82 | RMT bidirectional mode |
+
+**Sources:** [src/m5_unit_component/types.hpp:56-75]()
+
+---
+
+## UART Adapter Implementation
+
+`AdapterUART` wraps Arduino's `HardwareSerial` for UART communication. Future versions will support M5HAL backends.
+
+### UART Adapter Creation
+
+```mermaid
+sequenceDiagram
+    participant C as "Component"
+    participant A as "AdapterUART"
+    participant S as "HardwareSerial"
+    
+    C->>C: canAccessUART() check
+    C->>A: new AdapterUART(serial)
+    A->>S: Store HardwareSerial* reference
+    A-->>C: std::shared_ptr<AdapterUART>
+    C->>C: _adapter = shared_ptr
+    
+    Note over C: Later: Component::begin()
+    C->>A: readWithTransaction(buf, len)
+    A->>S: serial->readBytes(buf, len)
+    S-->>A: bytes_read
+    A-->>C: error_t::OK or error
+```
+
+**Sources:** [src/M5UnitComponent.cpp:162-169]()
+
+---
+
+## SPI Adapter Implementation
+
+`AdapterSPI` wraps Arduino's `SPIClass` with transaction management and CS pin handling.
+
+### SPI Transaction Management
+
+```mermaid
+sequenceDiagram
+    participant U as "User Code"
+    participant A as "AdapterSPI"
+    participant S as "SPIClass"
+    participant G as "GPIO (CS)"
+    
+    U->>A: beginTransaction()
+    A->>A: transaction_count++
+    alt transaction_count == 1
+        A->>S: spi->beginTransaction(settings)
+        A->>G: digitalWrite(cs_pin, LOW)
+    else nested call
+        A->>A: Log error: "Don't nest!"
+    end
+    
+    U->>A: writeWithTransaction(data, len)
+    A->>S: spi->transferBytes(data, nullptr, len)
+    
+    U->>A: endTransaction()
+    A->>A: transaction_count--
+    alt transaction_count == 0
+        A->>G: digitalWrite(cs_pin, HIGH)
+        A->>S: spi->endTransaction()
+    else still nested
+        A->>A: Log error: "Don't nest!"
+    end
+```
+
+The `transaction_count` static variable ensures proper nesting of SPI transactions and prevents accidental nested transactions.
+
+**Sources:** [src/m5_unit_component/adapter_spi.cpp:19-105]()
+
+### SPI Configuration
+
+```cpp
+// From adapter_spi.cpp:22-25
+AdapterSPI::SPIClassImpl::SPIClassImpl(SPIClass& spi, const SPISettings& settings, const uint8_t cs)
+    : AdapterSPI::SPIImpl(cs), _spi(&spi), _settings{settings}
+{
+}
+```
+
+The `SPISettings` object (from Arduino SPI library) encapsulates clock speed, bit order, and SPI mode. The CS pin is managed separately by the adapter.
+
+**Sources:** [src/m5_unit_component/adapter_spi.hpp:22-114](), [src/m5_unit_component/adapter_spi.cpp:22-25]()
+
+---
+
+## Adapter Lifecycle
+
+### Creation and Assignment
+
+Components receive adapters through `assign()` methods, which create the appropriate adapter type based on the parameters:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created: Component constructor
+    Created --> Assigned: assign(Wire/Bus/GPIO/Serial/SPI)
+    
+    state Assigned {
+        [*] --> AdapterCreated
+        AdapterCreated --> StoredInComponent: _adapter = std::make_shared
+    }
+    
+    Assigned --> Registered: UnitUnified::add()
+    
+    state Registered {
+        [*] --> ParentAssigned
+        ParentAssigned --> ChildrenShareAdapter: ensure_adapter(ch)
+    }
+    
+    Registered --> Initialized: begin()
+    Initialized --> Active: Communication ready
+    
+    note right of Registered
+        Children share parent's adapter
+        via std::shared_ptr
+    end note
+```
+
+**Sources:** [src/M5UnitComponent.cpp:136-178]()
+
+### Adapter Sharing in Hub Scenarios
+
+When a hub unit (like PaHub) has children, the children share the hub's adapter:
+
+```mermaid
+sequenceDiagram
+    participant U as "UnitUnified"
+    participant P as "Parent (PaHub)"
+    participant C as "Child Unit"
+    participant A as "AdapterI2C"
+    
+    Note over U,P: UnitUnified::add(parent, wire)
+    U->>P: assign(wire)
+    P->>A: new AdapterI2C(wire, addr, clock)
+    A-->>P: std::shared_ptr<Adapter>
+    P->>P: _adapter = shared_ptr (use_count=1)
+    
+    Note over U,C: UnitUnified::add_children(parent)
+    U->>P: ensure_adapter(child_channel)
+    P->>P: select child-specific adapter if needed
+    P-->>U: Return _adapter
+    U->>C: _adapter = parent._adapter
+    Note over C,A: use_count=2 (shared!)
+    
+    Note over C: During update()
+    C->>C: selectChannel(channel)
+    C->>P: parent->selectChannel(my_channel)
+    P->>A: adapter->writeWithTransaction(...)
+    A->>A: PaHub routes to correct channel
+```
+
+The `std::shared_ptr` reference counting ensures the adapter remains alive as long as any component references it.
+
+**Sources:** [src/M5UnitUnified.cpp:118-141](), [src/M5UnitComponent.hpp:526-529]()
+
+### Adapter Duplication
+
+Some adapters support duplication for creating new instances with different addresses:
+
+```cpp
+// From adapter_i2c.cpp:348-359
+Adapter* AdapterI2C::duplicate(const uint8_t addr)
+{
+    auto ptr = new AdapterI2C();
+    if (ptr) {
+        ptr->_impl.reset(impl()->duplicate(addr));
+        if (ptr->_impl) {
+            return ptr;
+        }
+        delete ptr;
+    }
+    M5_LIB_LOGE("Failed to duplicate");
+    return nullptr;
+}
+```
+
+This is used when a component needs to communicate with multiple I2C addresses but wants to reuse the same Wire/Bus backend.
+
+**Sources:** [src/m5_unit_component/adapter_i2c.cpp:348-359](), [src/m5_unit_component/adapter_base.hpp:143-146]()
+
+---
+
+## Type System and Safe Casting
+
+### Type Identification
+
+Each adapter has a `Type` enum value set at construction:
+
+```cpp
+// From adapter_i2c.cpp:323-327
+AdapterI2C::AdapterI2C(TwoWire& wire, const uint8_t addr, const uint32_t clock)
+    : Adapter(Adapter::Type::I2C, new AdapterI2C::WireImpl(wire, addr, clock))
+{
+    assert(_impl);
+}
+```
+
+Components can check the adapter type before casting:
+
+```cpp
+// From M5UnitComponent.hpp:167-182
+template <class T>
+inline auto asAdapter(const Adapter::Type t) ->
+    typename std::remove_cv<typename std::remove_pointer<T>::type>::type*
+{
+    using U = typename std::remove_cv<typename std::remove_pointer<T>::type>::type;
+    static_assert(std::is_base_of<Adapter, U>::value, "T must be derived from Adapter");
+    return (_adapter->type() == t) ? static_cast<U*>(_adapter.get()) : nullptr;
+}
+```
+
+**Sources:** [src/M5UnitComponent.hpp:167-182]()
+
+### Safe Adapter Casting Pattern
+
+```mermaid
+graph TD
+    GetAdapter["Component::adapter()"] --> CheckType{"Type matches?"}
+    
+    CheckType -->|"Type::I2C"| CastI2C["asAdapter&lt;AdapterI2C&gt;(Type::I2C)"]
+    CheckType -->|"Type::GPIO"| CastGPIO["asAdapter&lt;AdapterGPIO&gt;(Type::GPIO)"]
+    CheckType -->|"Type::UART"| CastUART["asAdapter&lt;AdapterUART&gt;(Type::UART)"]
+    CheckType -->|"Type::SPI"| CastSPI["asAdapter&lt;AdapterSPI&gt;(Type::SPI)"]
+    CheckType -->|"Mismatch"| ReturnNull["return nullptr"]
+    
+    CastI2C --> UseI2C["Access I2C-specific methods:<br/>address(), clock(), duplicate()"]
+    CastGPIO --> UseGPIO["Access GPIO-specific methods:<br/>rx_pin(), tx_pin()"]
+    CastUART --> UseUART["Access UART-specific methods"]
+    CastSPI --> UseSPI["Access SPI-specific methods:<br/>cs_pin()"]
+```
+
+Example usage from Component::changeAddress():
+
+```cpp
+// From M5UnitComponent.cpp:370-383
+bool Component::changeAddress(const uint8_t addr)
+{
+    if (canAccessI2C() && m5::utility::isValidI2CAddress(addr)) {
+        auto ad = asAdapter<AdapterI2C>(Adapter::Type::I2C);
+        if (ad) {
+            M5_LIB_LOGI("Change to address %x", addr);
+            _addr = addr;
+            ad->setAddress(addr);
+            return true;
+        }
+    }
+    return false;
+}
+```
+
+**Sources:** [src/M5UnitComponent.cpp:370-383]()
+
+---
+
+## Summary Table
+
+| Aspect | Implementation |
+|--------|----------------|
+| **Pattern** | Pimpl (Pointer to Implementation) + Polymorphism |
+| **Ownership** | Component holds `std::shared_ptr<Adapter>` |
+| **Pimpl Storage** | Adapter holds `std::unique_ptr<Impl>` |
+| **Protocols** | I2C, GPIO, UART, SPI |
+| **I2C Backends** | WireImpl (Arduino Wire), BusImpl (M5HAL Bus) |
+| **GPIO Backends** | RMT v1 (driver/rmt.h), RMT v2 (driver/rmt_tx.h, driver/rmt_rx.h) |
+| **UART Backends** | HardwareSerial (Arduino) |
+| **SPI Backends** | SPIClass (Arduino) |
+| **Type Safety** | `Adapter::Type` enum + `asAdapter<T>()` template |
+| **Transaction Mgmt** | `beginTransaction()` / `endTransaction()` + RAII guard |
+| **Error Handling** | `m5::hal::error::error_t` enum |
+| **Adapter Sharing** | Hub scenarios via `shared_ptr` (use_count > 1) |
+
+**Sources:** [src/m5_unit_component/adapter_base.hpp:10-253](), [src/m5_unit_component/adapter_i2c.hpp:10-247](), [src/m5_unit_component/adapter_gpio_v1.hpp:11-36](), [src/m5_unit_component/adapter_spi.hpp:11-118]()

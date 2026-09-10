@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-This is the **M5-Git-Doc Project** - a tool for fetching M5Stack-related project documentation from the DeepWiki platform using the MCP (Model Context Protocol). The tool automatically retrieves and saves Wiki content as Markdown files in local directories.
+This is the **M5-Git-Doc Project** - a tool for fetching M5Stack-related project documentation from the DeepWiki platform using the MCP (Model Context Protocol). The tool automatically retrieves and saves Wiki content as Markdown files in local directories. The documentation directories are maintained by the local generator and are not synchronized by Git pull.
 
 ## Key Project Structure
 
@@ -46,9 +46,11 @@ Edit `get_from_deepwiki.py` to modify the `REPOS` list (lines 8-17) to select wh
 
 The main script `get_from_deepwiki.py` uses:
 - **MCP (Model Context Protocol)** to communicate with DeepWiki server
-- **Async SSE (Server-Sent Events)** for real-time communication
+- **MCP Streamable HTTP** for asynchronous communication
 - **Markdown parsing and generation** to format the retrieved content
 - **Automatic directory creation** for storing documentation
+
+The generator overwrites returned pages and preserves existing pages that are not returned. It does not delete documentation files.
 
 ## Key Commands
 

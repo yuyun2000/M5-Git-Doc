@@ -11,9 +11,11 @@ The following files were used as context for generating this wiki page:
 - [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
 - [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
 - [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
 - [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
 - [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 

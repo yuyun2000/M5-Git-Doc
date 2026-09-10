@@ -7,11 +7,15 @@ M5UnitUnified UART Communication
 
 The following files were used as context for generating this wiki page:
 
+- [README.ja.md](README.ja.md)
+- [README.md](README.md)
+- [platformio.ini](platformio.ini)
 - [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
 - [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
 - [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
-- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
+- [src/m5_unit_component/pin.cpp](src/m5_unit_component/pin.cpp)
+- [src/m5_unit_component/pin.hpp](src/m5_unit_component/pin.hpp)
 
 </details>
 
@@ -19,339 +23,254 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This document describes the UART communication adapter implementation in M5UnitUnified. It covers the `AdapterUART` class, which provides a unified interface for serial communication with M5Stack units that use UART protocol.
+This document describes the UART communication abstraction in M5UnitUnified, specifically how `AdapterUART` enables components to communicate with M5Stack units that use serial interfaces. The adapter wraps Arduino's `HardwareSerial` class to provide a unified interface consistent with other communication protocols.
 
-For information about other communication protocols, see [I2C Communication](#4.1) and [GPIO and RMT](#4.2). For overall adapter architecture concepts, see [Adapter Pattern](#3.3).
+For I2C communication, see [I2C Communication](#4.1). For GPIO/RMT-based communication, see [GPIO and RMT](#4.2). For SPI communication, see [SPI Communication](#4.4). For general adapter architecture concepts, see [Adapter Pattern](#3.3).
 
 ---
 
 ## Architecture Overview
 
-`AdapterUART` implements the adapter pattern to provide a consistent interface for UART-based units. Currently, it wraps Arduino's `HardwareSerial` class directly. Future versions will support M5HAL's serial interface.
+`AdapterUART` is one of four concrete adapter implementations in M5UnitUnified, providing serial communication capabilities through Arduino's `HardwareSerial` API. The adapter uses the Pimpl (Pointer to Implementation) pattern to isolate hardware-specific details.
 
-### Class Hierarchy
+### Adapter Hierarchy
 
 ```mermaid
 classDiagram
     class Adapter {
         <<abstract>>
-        +Type type
-        +UARTImpl* _impl
-        +Adapter(Type, UARTImpl*)
+        +Type type()
+        +flush()
+        +flushRX()
+        +setTimeout(uint32_t ms)
+        #UARTImpl* _impl
     }
     
     class AdapterUART {
-        -UARTImpl* _impl
         +AdapterUART(HardwareSerial&)
         +flush()
         +flushRX()
-        +setTimeout(uint32_t)
-        +readWithTransaction(uint8_t*, size_t)
-        +writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +setTimeout(uint32_t ms)
     }
     
     class UARTImpl {
-        <<abstract>>
-        +flush()*
-        +flushRX()*
-        +setTimeout(uint32_t)*
-        +readWithTransaction(uint8_t*, size_t)*
-        +writeWithTransaction(uint8_t*, size_t, uint32_t)*
+        <<interface>>
+        +readWithTransaction(uint8_t*, size_t)
+        +writeWithTransaction(uint8_t*, size_t, uint32_t)
+        +flush()
+        +flushRX()
+        +setTimeout(uint32_t)
     }
     
     class SerialImpl {
         -HardwareSerial* _serial
         +SerialImpl(HardwareSerial&)
+        +readWithTransaction(uint8_t*, size_t)
+        +writeWithTransaction(uint8_t*, size_t, uint32_t)
         +flush()
         +flushRX()
         +setTimeout(uint32_t)
-        +readWithTransaction(uint8_t*, size_t)
-        +writeWithTransaction(uint8_t*, size_t, uint32_t)
     }
     
     class HardwareSerial {
         <<Arduino>>
+        +begin(baud, config, rx, tx)
+        +end()
         +readBytes(uint8_t*, size_t)
         +write(uint8_t*, size_t)
         +available()
-        +read()
         +flush()
         +setTimeout(uint32_t)
     }
     
     Adapter <|-- AdapterUART
     AdapterUART *-- UARTImpl
-    UARTImpl <|-- SerialImpl
+    UARTImpl <|.. SerialImpl
     SerialImpl --> HardwareSerial
 ```
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:1-66](), [src/m5_unit_component/adapter.hpp:1-25]()
-
-The adapter implements a two-level abstraction:
-1. **AdapterUART**: Public interface conforming to the adapter pattern
-2. **UARTImpl**: Abstract implementation layer
-3. **SerialImpl**: Concrete implementation wrapping `HardwareSerial`
-
-This structure allows future implementations (e.g., M5HAL-based or SoftwareSerial) to be added without changing the public API.
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:1-66](), [README.md:125-173]()
 
 ---
 
 ## SerialImpl Implementation
 
-### Constructor and Member
+The `SerialImpl` class wraps Arduino's `HardwareSerial` to implement the `UARTImpl` interface. This implementation currently provides the only UART backend, though future M5HAL support is planned.
 
-The `SerialImpl` class stores a pointer to a `HardwareSerial` instance provided during construction:
+### Core Transaction Methods
 
-| Member | Type | Description |
-|--------|------|-------------|
-| `_serial` | `HardwareSerial*` | Pointer to Arduino serial port |
+| Method | Purpose | Return Type |
+|--------|---------|-------------|
+| `readWithTransaction()` | Read `len` bytes into buffer | `m5::hal::error::error_t` |
+| `writeWithTransaction()` | Write `len` bytes from buffer | `m5::hal::error::error_t` |
+| `flush()` | Wait for TX buffer to empty | `void` |
+| `flushRX()` | Discard all RX buffer data | `void` |
+| `setTimeout()` | Set read timeout in milliseconds | `void` |
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:25-27]()
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:25-62]()
 
-### Transaction Methods
-
-#### readWithTransaction()
-
-```cpp
-m5::hal::error::error_t readWithTransaction(uint8_t* data, const size_t len)
-```
-
-Reads exactly `len` bytes from the serial port. Returns `m5::hal::error::error_t::OK` if successful, `m5::hal::error::error_t::TIMEOUT_ERROR` if the timeout expires before reading all bytes.
-
-**Implementation:** Wraps `HardwareSerial::readBytes()` which blocks until either:
-- All requested bytes are read
-- The timeout (set via `setTimeout()`) expires
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:46-50]()
-
-#### writeWithTransaction()
-
-```cpp
-m5::hal::error::error_t writeWithTransaction(const uint8_t* data, const size_t len, const uint32_t)
-```
-
-Writes `len` bytes to the serial port. The third parameter is currently unused. Returns `m5::hal::error::error_t::OK` if all bytes were written, `m5::hal::error::error_t::TIMEOUT_ERROR` otherwise.
-
-**Implementation:** Wraps `HardwareSerial::write()` and verifies that the number of bytes written matches the request.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:52-56]()
-
-### Utility Methods
-
-#### setTimeout()
-
-```cpp
-void setTimeout(const uint32_t ms)
-```
-
-Configures the timeout for blocking read operations. Directly forwards to `HardwareSerial::setTimeout()`.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:41-44]()
-
-#### flush()
-
-```cpp
-void flush()
-```
-
-Blocks until the transmission buffer is empty. This ensures all outgoing data has been physically transmitted before returning. Wraps `HardwareSerial::flush()`.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:29-32]()
-
-#### flushRX()
-
-```cpp
-void flushRX()
-```
-
-Clears the receive buffer by discarding all available data. Useful for clearing stale data before starting a new transaction.
-
-**Implementation:** Loops while `available()` returns true, calling `read()` to discard each byte.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:34-39]()
-
----
-
-## Communication Flow
+### Read/Write Implementation Details
 
 ```mermaid
 sequenceDiagram
-    participant Component as "UART Component"
-    participant AdapterUART as "AdapterUART"
-    participant SerialImpl as "SerialImpl"
-    participant HardwareSerial as "HardwareSerial"
-    participant Hardware as "UART Peripheral"
+    participant Component
+    participant SerialImpl
+    participant HardwareSerial
     
-    Note over Component,Hardware: Write Transaction
-    Component->>AdapterUART: writeWithTransaction(data, len)
-    AdapterUART->>SerialImpl: writeWithTransaction(data, len)
+    Note over Component,HardwareSerial: Write Transaction
+    Component->>SerialImpl: writeWithTransaction(data, len)
     SerialImpl->>HardwareSerial: write(data, len)
-    HardwareSerial->>Hardware: Transmit bytes
-    Hardware-->>HardwareSerial: Bytes transmitted
-    HardwareSerial-->>SerialImpl: Return bytes written
-    SerialImpl->>SerialImpl: Check len == bytes written
-    SerialImpl-->>AdapterUART: error_t::OK or TIMEOUT_ERROR
-    AdapterUART-->>Component: error_t
-    
-    Note over Component,Hardware: Read Transaction
-    Component->>AdapterUART: setTimeout(timeout_ms)
-    AdapterUART->>SerialImpl: setTimeout(timeout_ms)
-    SerialImpl->>HardwareSerial: setTimeout(timeout_ms)
-    
-    Component->>AdapterUART: readWithTransaction(buffer, len)
-    AdapterUART->>SerialImpl: readWithTransaction(buffer, len)
-    SerialImpl->>HardwareSerial: readBytes(buffer, len)
-    
-    loop Until len bytes or timeout
-        HardwareSerial->>Hardware: Check RX FIFO
-        Hardware-->>HardwareSerial: Available bytes
+    HardwareSerial-->>SerialImpl: bytes_written
+    alt bytes_written == len
+        SerialImpl-->>Component: error_t::OK
+    else
+        SerialImpl-->>Component: error_t::TIMEOUT_ERROR
     end
     
-    HardwareSerial-->>SerialImpl: Return bytes read
-    SerialImpl->>SerialImpl: Check len == bytes read
-    SerialImpl-->>AdapterUART: error_t::OK or TIMEOUT_ERROR
-    AdapterUART-->>Component: error_t
+    Note over Component,HardwareSerial: Read Transaction
+    Component->>SerialImpl: readWithTransaction(buffer, len)
+    SerialImpl->>HardwareSerial: readBytes(buffer, len)
+    HardwareSerial-->>SerialImpl: bytes_read
+    alt bytes_read == len
+        SerialImpl-->>Component: error_t::OK
+    else
+        SerialImpl-->>Component: error_t::TIMEOUT_ERROR
+    end
 ```
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:41-56]()
-
-The transaction methods provide blocking I/O with timeout protection:
-- **Write**: Non-blocking write with verification
-- **Read**: Blocking read with configurable timeout
-- **Error Handling**: Consistent error codes (`error_t::OK` or `error_t::TIMEOUT_ERROR`)
-
----
-
-## Using AdapterUART
-
-### Creating an Adapter Instance
-
-The `AdapterUART` constructor requires a reference to an initialized `HardwareSerial` object:
-
-```cpp
-AdapterUART(HardwareSerial& serial)
-```
-
-**Example Pattern:**
-```cpp
-// Typical initialization sequence (pseudocode)
-HardwareSerial* serial = &Serial2;
-serial->begin(115200, SERIAL_8N1, rx_pin, tx_pin);
-
-AdapterUART adapter(*serial);
-```
-
-The adapter stores an internal `SerialImpl` instance that wraps the provided serial port.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:58-61]()
-
-### Integration with UnitUnified Manager
-
-Components using UART are registered with the `UnitUnified` manager by passing the serial port:
-
-```cpp
-bool UnitUnified::add(Component& component, HardwareSerial& serial)
-```
-
-The manager internally creates an `AdapterUART` and assigns it to the component via `std::shared_ptr`, enabling adapter sharing between components on the same serial port.
-
-**Sources:** Referenced in [src/googletest/test_template.hpp:212]()
-
-### Direct Component Usage
-
-Components can also use `AdapterUART` directly without the `UnitUnified` manager (Component-Only Pattern, see [Component-Only Pattern](#5.2)):
-
-```cpp
-// Pseudocode example
-MyUARTComponent unit;
-auto adapter = std::make_shared<AdapterUART>(Serial2);
-unit.assign(adapter);
-unit.begin();
-```
-
----
-
-## Transaction Method Details
-
-### Error Codes
-
-Both transaction methods return `m5::hal::error::error_t` values:
-
-| Error Code | Meaning | When Returned |
-|------------|---------|---------------|
-| `error_t::OK` | Success | All requested bytes were transferred |
-| `error_t::TIMEOUT_ERROR` | Timeout or incomplete transfer | Fewer bytes transferred than requested |
+The implementation uses exact-length matching: transactions return `TIMEOUT_ERROR` if the number of bytes read or written does not match the requested length. The timeout value set by `setTimeout()` applies to the underlying `HardwareSerial::readBytes()` method.
 
 **Sources:** [src/m5_unit_component/adapter_uart.cpp:46-56]()
 
-### Timeout Behavior
+---
 
-The `readWithTransaction()` method respects the timeout set via `setTimeout()`. The Arduino `readBytes()` function:
-- Blocks until `len` bytes are available
-- Returns early if timeout expires
-- Returns the actual number of bytes read
+## UART Buffer Management
 
-The `SerialImpl` wrapper treats a partial read as a timeout error.
+### Flush Operations
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:46-50]()
+`AdapterUART` provides two distinct flush operations:
 
-### Write Behavior
+| Operation | Implementation | Use Case |
+|-----------|---------------|----------|
+| `flush()` | `_serial->flush()` | Ensure TX data is transmitted before proceeding |
+| `flushRX()` | Read and discard all available bytes | Clear stale RX data before command |
 
-The `writeWithTransaction()` method is non-blocking in terms of hardware transmission but verifies completeness:
-- `HardwareSerial::write()` buffers data and returns immediately
-- The return value indicates how many bytes were accepted into the buffer
-- If buffer is full, fewer bytes may be written than requested
+The `flushRX()` method iteratively calls `_serial->read()` while `_serial->available()` returns true, ensuring the receive buffer is completely emptied.
 
-Use `flush()` after writing to ensure physical transmission is complete.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:52-56]()
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:29-39]()
 
 ---
 
-## Buffer Management
+## Usage Pattern
 
-### Receive Buffer Clearing
+### Standard Integration with UnitUnified Manager
 
-Use `flushRX()` to discard stale data in the receive buffer:
-
-```cpp
-adapter.flushRX();  // Clear any pending data
-adapter.writeWithTransaction(command, cmd_len);
-adapter.setTimeout(100);
-adapter.readWithTransaction(response, resp_len);
+```mermaid
+flowchart TD
+    Start["Application setup()"]
+    M5Begin["M5.begin()"]
+    GetPins["M5.getPin() for RX/TX"]
+    CheckPort{"Port available?"}
+    FallbackPins["Use alternate pins"]
+    SelectSerial["Select Serial1/Serial2"]
+    SerialEnd["serial.end()"]
+    SerialBegin["serial.begin(baud, config, rx, tx)"]
+    CreateUnit["new UnitFinger()"]
+    UnitsAdd["Units.add(unit, serial)"]
+    UnitsBegin["Units.begin()"]
+    CheckSuccess{"Success?"}
+    Ready["Ready for operation"]
+    Failed["Initialization failed"]
+    
+    Start --> M5Begin
+    M5Begin --> GetPins
+    GetPins --> CheckPort
+    CheckPort -->|Yes| SelectSerial
+    CheckPort -->|No| FallbackPins
+    FallbackPins --> SelectSerial
+    SelectSerial --> SerialEnd
+    SerialEnd --> SerialBegin
+    SerialBegin --> CreateUnit
+    CreateUnit --> UnitsAdd
+    UnitsAdd --> UnitsBegin
+    UnitsBegin --> CheckSuccess
+    CheckSuccess -->|true| Ready
+    CheckSuccess -->|false| Failed
 ```
 
-This is particularly important for command-response protocols where:
-- Previous responses may still be in the buffer
-- Unsolicited messages may arrive
-- Buffer overflow may have occurred
+**Configuration Requirements:**
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:34-39]()
+1. **Pin Selection**: Use `M5.getPin()` to retrieve RX/TX pin numbers for the target port
+2. **Serial Instance**: Select appropriate `HardwareSerial` based on `SOC_UART_NUM`
+3. **Baud Rate**: Configure according to unit specifications (e.g., 19200 for UnitFinger)
+4. **Serial Format**: Specify data bits, parity, stop bits (e.g., `SERIAL_8N1`)
 
-### Transmit Buffer Flushing
+**Sources:** [README.md:125-173](), [README.ja.md:125-173]()
 
-Use `flush()` to wait for complete transmission:
+### Example: UnitFinger Initialization
+
+The following pattern from README demonstrates complete UART unit setup:
 
 ```cpp
-adapter.writeWithTransaction(data, len);
-adapter.flush();  // Wait for hardware transmission
-// Now safe to power down or reconfigure
+// Pin retrieval with fallback
+auto pin_num_in  = M5.getPin(m5::pin_name_t::port_c_rxd);
+auto pin_num_out = M5.getPin(m5::pin_name_t::port_c_txd);
+if (pin_num_in < 0 || pin_num_out < 0) {
+    Wire.end();  // Release I2C pins
+    pin_num_in  = M5.getPin(m5::pin_name_t::port_a_pin1);
+    pin_num_out = M5.getPin(m5::pin_name_t::port_a_pin2);
+}
+
+// Serial instance selection
+#if SOC_UART_NUM > 2
+    auto& s = Serial2;
+#elif SOC_UART_NUM > 1
+    auto& s = Serial1;
+#endif
+
+// Configuration and registration
+s.end();
+s.begin(19200, SERIAL_8N1, pin_num_in, pin_num_out);
+Units.add(unit, s);
+Units.begin();
 ```
 
-This is critical when:
-- Entering low-power modes
-- Reconfiguring the serial port
-- Ensuring data integrity before critical operations
+The `AdapterUART` constructor is invoked internally by `Units.add(unit, s)`, wrapping the `HardwareSerial` reference in a `SerialImpl` instance.
 
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:29-32]()
+**Sources:** [README.md:140-164]()
 
 ---
 
-## Testing UART Components
+## Component-Only Pattern
 
-### UARTComponentTestBase Class
+For applications not using `UnitUnified` manager, components can be assigned UART adapters directly:
 
-The GoogleTest framework provides `UARTComponentTestBase` for testing UART-based components:
+```mermaid
+flowchart LR
+    Component["unit::Component"]
+    AdapterUART["AdapterUART"]
+    SerialImpl["SerialImpl"]
+    HardwareSerial["HardwareSerial"]
+    
+    Component -->|"assign(serial)"| AdapterUART
+    AdapterUART -->|"owns via _impl"| SerialImpl
+    SerialImpl -->|"references"| HardwareSerial
+    
+    Note1["unit.assign(serial) creates\nAdapterUART with SerialImpl"]
+    Note1 -.-> AdapterUART
+```
+
+The `Component::assign(HardwareSerial&)` method constructs an `AdapterUART` with internal `SerialImpl`, storing it as a `shared_ptr<Adapter>` for lifetime management.
+
+**Sources:** [README.md:216-218]()
+
+---
+
+## Testing Infrastructure
+
+### UARTComponentTestBase Template
+
+The test framework provides `UARTComponentTestBase<U, TP>` for UART component validation:
 
 ```mermaid
 classDiagram
@@ -359,148 +278,116 @@ classDiagram
         <<GoogleTest>>
     }
     
-    class UARTComponentTestBase~U_TP~ {
-        #unit: unique_ptr~U~
-        #Units: UnitUnified
-        #serial: HardwareSerial*
-        #ustr: string
+    class UARTComponentTestBase~U,TP~ {
         #SetUp()
         #TearDown()
         #begin() bool
         #is_using_hal() bool*
         #get_instance() U**
         #init_serial() HardwareSerial**
+        #unit unique_ptr~U~
+        #Units UnitUnified
+        #serial HardwareSerial*
+        #ustr string
     }
     
-    class ConcreteUARTTest {
-        +is_using_hal() bool
-        +get_instance() U*
-        +init_serial() HardwareSerial*
-    }
+    TestWithParam~TP~ <|-- UARTComponentTestBase~U,TP~
     
-    TestWithParam~TP~ <|-- UARTComponentTestBase~U_TP~
-    UARTComponentTestBase~U_TP~ <|-- ConcreteUARTTest
+    note for UARTComponentTestBase~U,TP~ "* Pure virtual method\n** Pure virtual method\nSubclasses implement to return\nspecific unit instances and\nserial configurations"
 ```
+
+### Test Lifecycle
+
+| Phase | Method | Purpose |
+|-------|--------|---------|
+| Setup | `SetUp()` | Call `get_instance()`, `init_serial()`, verify `begin()` |
+| Execution | Test methods | Exercise unit functionality |
+| Teardown | `TearDown()` | Cleanup resources |
+
+### Serial Initialization Pattern
+
+The `begin()` method demonstrates the test initialization sequence:
+
+1. **HAL Check**: `is_using_hal()` determines backend (currently always false for UART)
+2. **Serial Init**: `init_serial()` returns configured `HardwareSerial*`
+3. **Registration**: `Units.add(*unit, *serial)` creates `AdapterUART`
+4. **Begin**: `Units.begin()` initializes component
 
 **Sources:** [src/googletest/test_template.hpp:173-226]()
 
-### Test Setup Process
+---
 
-The `UARTComponentTestBase::begin()` method initializes components for testing:
+## Future M5HAL Integration
+
+The current implementation uses Arduino's `HardwareSerial` directly, but the architecture supports future M5HAL integration:
+
+### Planned UARTImpl Variants
 
 ```mermaid
-graph TD
-    A["begin()"] --> B{"is_using_hal()"}
-    B -->|true| C["M5HAL Initialization"]
-    C --> D["Return false<br/>(Not Yet Implemented)"]
-    B -->|false| E["init_serial()"]
-    E --> F["Units.add(*unit, *serial)"]
-    F --> G["Units.begin()"]
-    G --> H["Return success status"]
+graph TB
+    UARTImpl["UARTImpl Interface"]
     
-    style C fill:#fff,stroke:#333,stroke-dasharray: 5 5
-    style D fill:#fff,stroke:#333,stroke-dasharray: 5 5
+    SerialImpl["SerialImpl<br/>(Current)"]
+    HALImpl["HAL UARTImpl<br/>(Planned)"]
+    
+    HardwareSerial["Arduino HardwareSerial"]
+    M5HAL["m5::hal::uart::*"]
+    
+    UARTImpl --> SerialImpl
+    UARTImpl --> HALImpl
+    
+    SerialImpl --> HardwareSerial
+    HALImpl --> M5HAL
+    
+    Note1["Compile-time selection<br/>based on framework"]
+    Note1 -.-> UARTImpl
 ```
 
-**Sources:** [src/googletest/test_template.hpp:203-213]()
+The adapter's use of `m5::hal::error::error_t` return types and interface-based design facilitates this migration path. Comments in the source indicate this intention: "Currently handles Serial directly, but will handle via M5HAL in the future."
 
-### Required Virtual Methods
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:8-9](), [src/googletest/test_template.hpp:205-208]()
 
-Test classes must implement three pure virtual methods:
+---
 
-| Method | Return Type | Purpose |
-|--------|-------------|---------|
-| `is_using_hal()` | `bool` | Return `false` for HardwareSerial, `true` for M5HAL (not yet supported) |
-| `get_instance()` | `U*` | Create and return a new component instance |
-| `init_serial()` | `HardwareSerial*` | Initialize and return the serial port to use |
+## Transaction Error Handling
 
-**Sources:** [src/googletest/test_template.hpp:215-220]()
+All `AdapterUART` transactions return `m5::hal::error::error_t`:
 
-### Current Limitations
+| Error Code | Condition | Typical Cause |
+|------------|-----------|---------------|
+| `error_t::OK` | Transaction completed successfully | All bytes read/written |
+| `error_t::TIMEOUT_ERROR` | Transaction failed | Incomplete read/write within timeout |
 
-The test framework's M5HAL support for UART is marked as "TODO Not yet":
+Components should check return values and handle errors appropriately:
 
 ```cpp
-if (is_using_hal()) {
-    // Using M5HAL
-    // TODO Not yet
-    return false;
+auto err = adapter->readWithTransaction(buffer, expected_length);
+if (err != m5::hal::error::error_t::OK) {
+    // Handle timeout or communication failure
 }
 ```
 
-All UART component tests currently use the direct `HardwareSerial` path.
+The timeout value is configurable via `setTimeout(ms)` and applies to both read and write operations through the underlying `HardwareSerial` implementation.
 
-**Sources:** [src/googletest/test_template.hpp:205-209]()
-
----
-
-## Implementation Notes
-
-### M5HAL Integration Status
-
-The `AdapterUART` currently only supports Arduino's `HardwareSerial`:
-- **Implemented**: `SerialImpl` wrapping `HardwareSerial`
-- **Future**: M5HAL serial implementation (not yet available)
-
-The architecture is designed to accommodate M5HAL once available, following the same pattern as `AdapterI2C` which supports both Wire and M5HAL Bus.
-
-**Sources:** [src/m5_unit_component/adapter_uart.cpp:8-10](), [src/googletest/test_template.hpp:205-209]()
-
-### Comparison with Other Adapters
-
-| Feature | AdapterI2C | AdapterGPIO | AdapterUART |
-|---------|------------|-------------|-------------|
-| Arduino Support | ✅ Wire | ✅ GPIO/RMT | ✅ HardwareSerial |
-| M5HAL Support | ✅ Bus | ❌ Not yet | ❌ Not yet |
-| Transaction Methods | ✅ | ✅ | ✅ |
-| Error Handling | ✅ | ✅ | ✅ |
-| Test Framework | ✅ | ✅ | ✅ |
-
-**Sources:** [src/m5_unit_component/adapter.hpp:1-25](), [src/googletest/test_template.hpp:1-231]()
-
-### Header Organization
-
-The UART adapter is included via the main adapter header with conditional compilation:
-
-```cpp
-// adapter.hpp structure
-#include "adapter_base.hpp"
-#include "adapter_i2c.hpp"
-#if defined(M5_UNIT_UNIFIED_USING_RMT_V2)
-#include "adapter_gpio_v2.hpp"
-#else
-#include "adapter_gpio_v1.hpp"
-#endif
-#include "adapter_uart.hpp"
-```
-
-UART support is unconditional (unlike GPIO which has version selection) since `HardwareSerial` is consistently available in the Arduino framework.
-
-**Sources:** [src/m5_unit_component/adapter.hpp:14-22]()
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:46-56]()
 
 ---
 
-## Summary
+## Supported Frameworks and Limitations
 
-`AdapterUART` provides a consistent interface for UART-based M5Stack units:
+### Current Support
 
-**Key Classes:**
-- `AdapterUART`: Public adapter interface
-- `UARTImpl`: Abstract implementation layer
-- `SerialImpl`: Concrete HardwareSerial wrapper
+- **Framework**: Arduino only (conditional compilation via `#if defined(ARDUINO)`)
+- **Backend**: `HardwareSerial` class (Serial, Serial1, Serial2, etc.)
+- **Platforms**: ESP32 variants with multiple UART peripherals
 
-**Transaction Methods:**
-- `readWithTransaction()`: Blocking read with timeout
-- `writeWithTransaction()`: Verified write operation
+### Platform-Specific Considerations
 
-**Utility Methods:**
-- `setTimeout()`: Configure read timeout
-- `flush()`: Wait for transmission complete
-- `flushRX()`: Clear receive buffer
+The number of available `HardwareSerial` instances varies by ESP32 variant:
+- ESP32: 3 UARTs (Serial, Serial1, Serial2)
+- ESP32-S2/S3: 2 UARTs (Serial, Serial1)
+- ESP32-C3/C6: 2 UARTs (Serial, Serial1)
 
-**Testing:**
-- `UARTComponentTestBase`: GoogleTest base class for UART components
-- Parameterized test support
-- Future M5HAL integration planned
+Applications must conditionally select appropriate instances based on `SOC_UART_NUM` as shown in the README examples.
 
-For examples of UART component usage, see [Component-Only Pattern](#5.2) and [Simple Pattern](#5.1). For general adapter concepts, see [Adapter Pattern](#3.3).
+**Sources:** [src/m5_unit_component/adapter_uart.cpp:12-15](), [README.md:150-156](), [platformio.ini:1-354]()

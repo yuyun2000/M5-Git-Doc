@@ -1,6 +1,6 @@
 # M5-Git-Doc Project
 
-这是一个用于从 DeepWiki 平台获取 M5Stack 相关项目文档的工具。该项目使用 MCP（Model Context Protocol）与 DeepWiki 服务器进行通信，自动获取并保存项目文档到本地目录。
+这是一个用于从 DeepWiki 平台获取 M5Stack 相关项目文档的工具。该项目使用 MCP（Model Context Protocol）与 DeepWiki 服务器进行通信，自动获取并保存项目文档到本地目录。文档目录由本地脚本维护，不依赖 Git 远程提交同步。
 
 ## 项目功能
 
@@ -56,7 +56,7 @@ pip install mcp
    ]
    ```
 
-3. 运行程序后，文档将自动保存到对应的项目目录中。
+3. 运行程序后，文档将自动保存到对应的项目目录中。已有同名页面会被覆盖，未返回的旧页面不会被删除。
 
 ## 支持的项目
 
@@ -74,7 +74,7 @@ pip install mcp
 ## 技术原理
 
 - 使用 MCP（Model Context Protocol）协议与 DeepWiki 服务器通信
-- 采用异步 SSE（Server-Sent Events）进行实时通信
+- 采用 MCP Streamable HTTP 进行异步通信
 - 自动解析 Wiki 内容并格式化为 Markdown 文件
 - 文件名安全处理，避免非法字符
 

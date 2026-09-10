@@ -13,6 +13,8 @@ The following files were used as context for generating this wiki page:
 - [library.properties](library.properties)
 - [platformio.ini](platformio.ini)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
 
 </details>
 

@@ -7,15 +7,8 @@ M5UnitUnified Writing Unit Tests
 
 The following files were used as context for generating this wiki page:
 
-- [pio_project/boards/m5stack-atoms3r.json](pio_project/boards/m5stack-atoms3r.json)
-- [pio_project/boards/m5stack-nanoc6.json](pio_project/boards/m5stack-nanoc6.json)
-- [pio_project/boards/m5stick-cplus2.json](pio_project/boards/m5stick-cplus2.json)
-- [pio_project/platformio.ini](pio_project/platformio.ini)
-- [pio_project/test/unit_unified_test.cpp](pio_project/test/unit_unified_test.cpp)
 - [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
 - [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
-- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
-- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
 
 </details>

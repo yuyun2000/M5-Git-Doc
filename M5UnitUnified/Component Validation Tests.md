@@ -29,14 +29,14 @@ For information about the GoogleTest framework setup and base test classes, see 
 
 ## Static Member Validation
 
-Every component class derived from `Component` must expose four static members that provide compile-time metadata. The `each_unit_test` template function validates that these static members match the values returned by corresponding instance methods:
+Every component class derived from `m5::unit::Component` must expose four static members that provide compile-time metadata. The `each_unit_test<U>()` template function at [pio_project/test/unit_unified_test.cpp:48-80]() validates that these static members match the values returned by corresponding instance methods:
 
 | Static Member | Instance Method | Purpose |
 |---------------|----------------|---------|
-| `DEFAULT_ADDRESS` | `address()` | I2C address (0 for non-I2C units) |
-| `name` | `deviceName()` | Human-readable unit name |
-| `uid` | `identifier()` | 32-bit unique identifier |
-| `attr` | `attribute()` | Component attributes bitfield |
+| `U::DEFAULT_ADDRESS` | `unit->address()` | I2C address (0 for non-I2C units) |
+| `U::name` | `unit->deviceName()` | Human-readable unit name |
+| `U::uid` | `unit->identifier()` | 32-bit unique identifier |
+| `U::attr` | `unit->attribute()` | Component attributes bitfield |
 
 This validation catches several potential errors:
 - **Builder macro failures**: If the builder macro (see [Builder Macros](#10.4)) generates incorrect static members
@@ -45,30 +45,135 @@ This validation catches several potential errors:
 
 ```mermaid
 graph TB
-    TEST["each_unit_test&lt;U&gt;()"]
+    TEMPLATE["template &lt;class U&gt;<br/>void each_unit_test()"]
     
-    INSTANTIATE["new U()"]
+    INSTANTIATE["U* unit = new U();<br/>line 53"]
     
-    CHECK_ADDR["EXPECT_EQ(U::DEFAULT_ADDRESS, unit-&gt;address())"]
-    CHECK_NAME["EXPECT_STREQ(U::name, unit-&gt;deviceName())"]
-    CHECK_UID["EXPECT_EQ(U::uid, unit-&gt;identifier())"]
-    CHECK_ATTR["EXPECT_EQ(U::attr, unit-&gt;attribute())"]
+    EXPECT_TRUE["EXPECT_TRUE((bool)unit);<br/>line 54"]
     
-    LOG["M5_LOGI: Address, UID, Name"]
+    LOG["M5_LOGI('>>%02XH %08X [%s]',<br/>U::DEFAULT_ADDRESS,<br/>U::uid, U::name);<br/>line 56"]
     
-    TEST --> INSTANTIATE
-    INSTANTIATE --> LOG
+    CHECK_ADDR["EXPECT_EQ(<br/>+U::DEFAULT_ADDRESS,<br/>unit-&gt;address());<br/>line 59"]
+    
+    CHECK_NAME["EXPECT_STREQ(<br/>U::name,<br/>unit-&gt;deviceName());<br/>line 60"]
+    
+    CHECK_UID["EXPECT_EQ(<br/>U::uid,<br/>unit-&gt;identifier());<br/>line 61"]
+    
+    CHECK_ATTR["EXPECT_EQ(<br/>U::attr,<br/>unit-&gt;attribute());<br/>line 62"]
+    
+    TEMPLATE --> INSTANTIATE
+    INSTANTIATE --> EXPECT_TRUE
+    EXPECT_TRUE --> LOG
     LOG --> CHECK_ADDR
     CHECK_ADDR --> CHECK_NAME
     CHECK_NAME --> CHECK_UID
     CHECK_UID --> CHECK_ATTR
-    
-    style TEST fill:#f9f9f9,stroke:#333,stroke-width:2px
 ```
 
-**Validation Flow Diagram**: Each unit type passes through four consistency checks comparing static members to instance values.
+**Static Member Validation Flow**: Each assertion at lines 59-62 compares class static members against instance method return values using GoogleTest macros.
 
-**Sources:** [pio_project/test/unit_unified_test.cpp:48-80]()
+**Sources:** [pio_project/test/unit_unified_test.cpp:48-62]()
+</thinking>
+
+<old_str>
+## Unique Identifier System
+
+### UID Purpose and Collision Prevention
+
+The `uid` field is a 32-bit hash uniquely identifying each component type. The `UnitUnified` manager uses UIDs to differentiate units when multiple instances of different types share the same I2C address or when building hierarchical topologies (see [Parent-Child Hierarchies](#3.4)).
+
+The test maintains a global vector `vec` accumulating all instantiated components and validates that no two units share the same UID:
+
+```mermaid
+graph LR
+    VEC["std::vector&lt;Component*&gt; vec<br/>(global accumulator)"]
+    
+    UNIT1["UnitSCD40"]
+    UNIT2["UnitSHT30"]
+    UNIT3["UnitBME688"]
+    UNITN["... 40+ more units"]
+    
+    CHECK["For each new unit:<br/>Compare uid with all existing"]
+    
+    FAIL["EXPECT_NE fails<br/>Reports duplicate UIDs<br/>Shows both device names"]
+    
+    UNIT1 --> VEC
+    UNIT2 --> VEC
+    UNIT3 --> VEC
+    UNITN --> VEC
+    
+    VEC --> CHECK
+    
+    CHECK -->|"Duplicate found"| FAIL
+    
+    style FAIL fill:#f9f9f9,stroke:#333,stroke-width:2px
+```
+
+**UID Collision Detection**: The test checks each new component against all previously tested components to ensure system-wide uniqueness.
+
+The collision check at [pio_project/test/unit_unified_test.cpp:64-67]() reports both conflicting device names when a duplicate is found:
+
+```cpp
+for (auto&& e : vec) {
+    EXPECT_NE(unit->identifier(), e->identifier()) 
+        << unit->deviceName() << " / " << e->deviceName();
+}
+```
+
+This is critical because UID collisions would cause `UnitUnified` to misidentify components during operations like channel selection or adapter sharing.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:46-80]()
+</str>
+
+<new_str>
+## Unique Identifier System
+
+### UID Purpose and Collision Prevention
+
+The `uid` field is a 32-bit hash uniquely identifying each component type. The `UnitUnified` manager uses UIDs to differentiate units when multiple instances of different types share the same I2C address or when building hierarchical topologies (see [Parent-Child Hierarchies](#3.4)).
+
+The test maintains a global vector `std::vector<m5::unit::Component*> vec` at [pio_project/test/unit_unified_test.cpp:46]() that accumulates all instantiated components and validates that no two units share the same UID:
+
+```mermaid
+graph TB
+    VEC["std::vector&lt;Component*&gt; vec<br/>line 46"]
+    
+    EACH_UNIT["each_unit_test&lt;UnitSCD40&gt;()"]
+    INSTANTIATE["unit = new UnitSCD40()"]
+    
+    LOOP_START["for (auto&amp;&amp; e : vec)"]
+    
+    EXPECT_NE["EXPECT_NE(<br/>unit-&gt;identifier(),<br/>e-&gt;identifier())<br/>&lt;&lt; unit-&gt;deviceName()<br/>&lt;&lt; ' / '<br/>&lt;&lt; e-&gt;deviceName();<br/>lines 66-67"]
+    
+    PUSH["vec.push_back(unit);<br/>line 79"]
+    
+    NEXT["each_unit_test&lt;UnitSCD41&gt;()"]
+    
+    CLEANUP["for (auto&amp;&amp; e : vec)<br/>delete e;<br/>vec.clear();<br/>lines 165-168"]
+    
+    EACH_UNIT --> INSTANTIATE
+    INSTANTIATE --> LOOP_START
+    LOOP_START --> EXPECT_NE
+    EXPECT_NE --> PUSH
+    PUSH --> VEC
+    VEC --> NEXT
+    NEXT -.47 components.-> CLEANUP
+```
+
+**UID Collision Detection Flow**: Each component's `identifier()` is compared against all previously tested components in the global `vec` vector before being added.
+
+The collision check at [pio_project/test/unit_unified_test.cpp:65-67]() reports both conflicting device names when a duplicate is found:
+
+```cpp
+for (auto&& e : vec) {
+    EXPECT_NE(unit->identifier(), e->identifier()) 
+        << unit->deviceName() << " / " << e->deviceName();
+}
+```
+
+This is critical because UID collisions would cause `UnitUnified` to misidentify components during operations like channel selection or adapter sharing.
+
+**Sources:** [pio_project/test/unit_unified_test.cpp:46](), [pio_project/test/unit_unified_test.cpp:65-67](), [pio_project/test/unit_unified_test.cpp:79](), [pio_project/test/unit_unified_test.cpp:165-168]()
 
 ---
 
@@ -212,25 +317,37 @@ The function uses `SCOPED_TRACE(U::name)` to ensure that test failures clearly i
 
 ### Test Execution Pattern
 
-The main test function `TEST(UnitUnified, EachUnit)` calls `each_unit_test` for every supported component type:
+The main test function `TEST(UnitUnified, EachUnit)` at [pio_project/test/unit_unified_test.cpp:85-169]() calls `each_unit_test<U>()` for every supported component type:
 
-```cpp
-TEST(UnitUnified, EachUnit)
-{
-    // ENV category
-    each_unit_test<m5::unit::UnitSCD40>();
-    each_unit_test<m5::unit::UnitSCD41>();
-    // ... 40+ more units ...
+```mermaid
+graph TB
+    TEST_MACRO["TEST(UnitUnified, EachUnit)<br/>line 85"]
     
-    // Cleanup
-    for (auto&& e : vec) {
-        delete e;
-    }
-    vec.clear();
-}
+    ENV_CAT["// ENV category (lines 88-97)"]
+    ENV1["each_unit_test&lt;m5::unit::UnitSCD40&gt;();<br/>line 88"]
+    ENV2["each_unit_test&lt;m5::unit::UnitSCD41&gt;();<br/>line 89"]
+    ENV10["each_unit_test&lt;m5::unit::UnitENV4&gt;();<br/>line 97"]
+    
+    METER_CAT["// METER category (lines 100-107)"]
+    METER1["each_unit_test&lt;m5::unit::UnitADS1113&gt;();<br/>line 100"]
+    
+    OTHER_CAT["// 14 more categories<br/>HUB, GESTURE, HEART,<br/>TOF, WEIGHT, ANADIG,<br/>COLOR, THERMO, DISTANCE,<br/>EXTIO, INFRARED, CRYPTO,<br/>RFID, KEYBOARD"]
+    
+    CLEANUP["for (auto&amp;&amp; e : vec) {<br/>    delete e;<br/>}<br/>vec.clear();<br/>lines 165-168"]
+    
+    TEST_MACRO --> ENV_CAT
+    ENV_CAT --> ENV1
+    ENV1 --> ENV2
+    ENV2 -.-> ENV10
+    ENV10 --> METER_CAT
+    METER_CAT --> METER1
+    METER1 -.-> OTHER_CAT
+    OTHER_CAT --> CLEANUP
 ```
 
-This pattern enables comprehensive testing with minimal code duplication—adding a new component requires only one additional line.
+**Test Execution Order**: Each `each_unit_test<U>()` call validates one component type in sequence, with final cleanup at lines 165-168.
+
+This pattern enables comprehensive testing with minimal code duplication—adding a new component requires only one additional template instantiation line.
 
 **Sources:** [pio_project/test/unit_unified_test.cpp:85-169]()
 
@@ -263,45 +380,50 @@ The test validates 47 component types across 16 categories. This table shows the
 
 ### Category-Specific Validation
 
+The test organizes component validation by functional category, making it easy to identify which unit types have been tested:
+
 ```mermaid
 graph TB
-    TEST_MAIN["TEST(UnitUnified, EachUnit)"]
+    TEST["TEST(UnitUnified, EachUnit)<br/>line 85"]
     
-    subgraph ENV["ENV Category (lines 88-97)"]
-        ENV1["each_unit_test&lt;UnitSCD40&gt;()"]
-        ENV2["each_unit_test&lt;UnitSCD41&gt;()"]
-        ENV10["each_unit_test&lt;UnitENV4&gt;()"]
-        ENV1 --> ENV2
-        ENV2 -.-> ENV10
-    end
+    ENV["ENV (10 units)<br/>lines 88-97"]
+    ENV_SCD40["UnitSCD40<br/>line 88"]
+    ENV_SCD41["UnitSCD41<br/>line 89"]
+    ENV_ENV4["UnitENV4<br/>line 97"]
     
-    subgraph METER["METER Category (lines 100-107)"]
-        METER1["each_unit_test&lt;UnitADS1113&gt;()"]
-        METER2["each_unit_test&lt;UnitADS1114&gt;()"]
-        METER8["each_unit_test&lt;UnitDualKmeter&gt;()"]
-        METER1 --> METER2
-        METER2 -.-> METER8
-    end
+    METER["METER (8 units)<br/>lines 100-107"]
+    METER_ADS["UnitADS1113/14/15<br/>lines 100-102"]
+    METER_DUAL["UnitDualKmeter<br/>line 107"]
     
-    subgraph OTHER["14 More Categories"]
-        HUB["HUB: UnitPCA9548AP"]
-        HEART["HEART: MAX30100, MAX30102"]
-        KEYBOARD["KEYBOARD: 4 variants"]
-        HUB -.-> HEART
-        HEART -.-> KEYBOARD
-    end
+    HUB["HUB (1 unit)<br/>line 110"]
+    HUB_PCA["UnitPCA9548AP<br/>line 110"]
     
-    CLEANUP["Cleanup loop:<br/>delete all in vec<br/>vec.clear()"]
+    KEYBOARD["KEYBOARD (4 units)<br/>lines 160-163"]
+    KB_STD["UnitKeyboard<br/>line 160"]
+    KB_CARD["UnitCardKB<br/>line 162"]
     
-    TEST_MAIN --> ENV
-    ENV --> METER
-    METER --> OTHER
-    OTHER --> CLEANUP
+    CLEANUP["for (auto&amp;&amp; e : vec)<br/>    delete e;<br/>vec.clear();<br/>lines 165-168"]
     
-    style TEST_MAIN fill:#f9f9f9,stroke:#333,stroke-width:2px
+    TEST --> ENV
+    ENV --> ENV_SCD40
+    ENV --> ENV_SCD41
+    ENV --> ENV_ENV4
+    
+    TEST --> METER
+    METER --> METER_ADS
+    METER --> METER_DUAL
+    
+    TEST --> HUB
+    HUB --> HUB_PCA
+    
+    TEST --> KEYBOARD
+    KEYBOARD --> KB_STD
+    KEYBOARD --> KB_CARD
+    
+    ENV -.12 more categories.-> CLEANUP
 ```
 
-**Test Organization**: Components are tested by category, with cleanup after all validations complete.
+**Category-Based Test Organization**: Each functional category groups related units, with line number annotations showing where each test call appears.
 
 **Sources:** [pio_project/test/unit_unified_test.cpp:85-169]()
 

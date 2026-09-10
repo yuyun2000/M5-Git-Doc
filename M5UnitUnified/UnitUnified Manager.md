@@ -11,9 +11,11 @@ The following files were used as context for generating this wiki page:
 - [src/M5UnitComponent.hpp](src/M5UnitComponent.hpp)
 - [src/M5UnitUnified.cpp](src/M5UnitUnified.cpp)
 - [src/M5UnitUnified.hpp](src/M5UnitUnified.hpp)
+- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
 - [src/m5_unit_component/adapter_base.hpp](src/m5_unit_component/adapter_base.hpp)
 - [src/m5_unit_component/adapter_gpio_v1.hpp](src/m5_unit_component/adapter_gpio_v1.hpp)
 - [src/m5_unit_component/adapter_i2c.cpp](src/m5_unit_component/adapter_i2c.cpp)
+- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
@@ -21,291 +23,241 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-The `UnitUnified` class is the central orchestration manager responsible for registering, initializing, and updating Component instances. This page documents the manager's architecture, registration process, lifecycle coordination, and debugging utilities.
+The `UnitUnified` manager class provides centralized lifecycle management for Component instances in the M5UnitUnified library. It handles component registration, adapter assignment, hierarchical organization, and coordinated initialization and updates. This page documents the manager's architecture, registration process, and lifecycle methods.
 
-For information about the Component base class and its lifecycle, see [Component System](#3.1). For usage patterns with the manager, see [Simple Pattern](#5.1) and [Component-Only Pattern](#5.2).
+For information about the Component base class itself, see [Component System](#3.1). For practical usage patterns with the manager, see [Usage Patterns](#5).
+
+**Sources:** [src/M5UnitUnified.hpp:1-131](), [src/M5UnitUnified.cpp:1-189]()
 
 ---
 
-## Overview
+## Architecture Overview
 
-The `UnitUnified` manager provides centralized control over multiple sensor units through a unified interface. Its primary responsibilities include:
-
-1. **Component Registration**: Tracking all Components and assigning communication adapters
-2. **Hierarchy Management**: Establishing parent-child relationships for hub devices
-3. **Lifecycle Orchestration**: Coordinating `begin()` and `update()` calls across all units
-4. **Debug Information**: Generating hierarchical debug output for troubleshooting
-
-The manager is defined in [src/M5UnitUnified.hpp:47-117]() and implemented in [src/M5UnitUnified.cpp]().
+The `UnitUnified` class manages a collection of `Component` instances and coordinates their lifecycle through registration, initialization, and periodic updates.
 
 ```mermaid
 graph TB
     subgraph "UnitUnified Manager"
-        MANAGER["UnitUnified<br/>_units: vector&lt;Component*&gt;<br/>_registerCount: static uint32_t"]
-        
-        ADD_API["add() Methods<br/>TwoWire, Bus, GPIO, UART"]
-        LIFECYCLE["Lifecycle Methods<br/>begin(), update()"]
-        DEBUG["Debug Methods<br/>debugInfo()"]
-        
-        MANAGER --> ADD_API
-        MANAGER --> LIFECYCLE
-        MANAGER --> DEBUG
+        MANAGER["UnitUnified<br/>━━━━━━━━━━━━━━━<br/>_units: vector&lt;Component*&gt;<br/>_registerCount: static uint32_t"]
+    end
+    
+    subgraph "Registration Methods"
+        ADD_I2C["add(Component&, TwoWire&)"]
+        ADD_BUS["add(Component&, Bus*)"]
+        ADD_GPIO["add(Component&, rx, tx)"]
+        ADD_UART["add(Component&, HardwareSerial&)"]
+        ADD_SPI["add(Component&, SPIClass&, SPISettings&)"]
+    end
+    
+    subgraph "Lifecycle Methods"
+        BEGIN["begin()<br/>Calls Component::begin()<br/>on all registered units"]
+        UPDATE["update(force=false)<br/>Calls Component::update()<br/>on non-self-updating units"]
+        DEBUG["debugInfo()<br/>Returns formatted hierarchy"]
     end
     
     subgraph "Managed Components"
-        COMP1["Component 1<br/>_manager: UnitUnified*<br/>_order: uint32_t"]
-        COMP2["Component 2<br/>_manager: UnitUnified*<br/>_order: uint32_t"]
-        COMP3["Component 3<br/>_manager: UnitUnified*<br/>_order: uint32_t"]
+        COMP1["Component A<br/>_manager = this<br/>_order = 1<br/>_adapter shared_ptr"]
+        COMP2["Component B<br/>_manager = this<br/>_order = 2<br/>_adapter shared_ptr"]
+        COMP3["Component C (Parent)<br/>_manager = this<br/>_order = 3"]
+        COMP4["Component D (Child)<br/>_manager = this<br/>_order = 4<br/>shares parent adapter"]
     end
     
-    ADD_API -->|"registers"| COMP1
-    ADD_API -->|"registers"| COMP2
-    ADD_API -->|"registers"| COMP3
+    ADD_I2C --> MANAGER
+    ADD_BUS --> MANAGER
+    ADD_GPIO --> MANAGER
+    ADD_UART --> MANAGER
+    ADD_SPI --> MANAGER
     
-    LIFECYCLE -->|"calls begin()/update()"| COMP1
-    LIFECYCLE -->|"calls begin()/update()"| COMP2
-    LIFECYCLE -->|"calls begin()/update()"| COMP3
+    MANAGER --> BEGIN
+    MANAGER --> UPDATE
+    MANAGER --> DEBUG
     
-    COMP1 -.->|"_manager pointer"| MANAGER
-    COMP2 -.->|"_manager pointer"| MANAGER
-    COMP3 -.->|"_manager pointer"| MANAGER
+    MANAGER --> COMP1
+    MANAGER --> COMP2
+    MANAGER --> COMP3
+    COMP3 --> COMP4
+    
+    MANAGER -.stores pointers.-> COMP1
+    MANAGER -.stores pointers.-> COMP2
+    MANAGER -.stores pointers.-> COMP3
+    MANAGER -.stores pointers.-> COMP4
 ```
 
-**Sources**: [src/M5UnitUnified.hpp:47-117](), [src/M5UnitUnified.cpp:16]()
+**Key Characteristics:**
+
+| Property | Description |
+|----------|-------------|
+| Container Type | `std::vector<Component*>` in `_units` field |
+| Registration Order | Tracked via static `_registerCount`, stored in each Component's `_order` field |
+| Ownership | Non-owning: stores raw pointers, Components own themselves |
+| Hierarchy Support | Recursively registers children via `add_children()` |
+| Friend Access | Declared as friend in Component class to access private members |
+
+**Sources:** [src/M5UnitUnified.hpp:45-126](), [src/M5UnitUnified.cpp:16-141]()
 
 ---
 
-## Class Structure
+## Registration Process
 
-The `UnitUnified` class maintains minimal state with maximum functionality:
+### add() Method Overloads
 
-| Member | Type | Purpose |
-|--------|------|---------|
-| `_units` | `std::vector<Component*>` | Container of all registered Components |
-| `_registerCount` | `static uint32_t` | Global counter for registration order tracking |
+`UnitUnified` provides five overloaded `add()` methods corresponding to different communication protocols. Each method assigns the appropriate adapter type to the component.
 
-The class enforces move-only semantics through deleted copy constructors [src/M5UnitUnified.hpp:52-65]().
+| Method Signature | Adapter Type | Use Case |
+|------------------|--------------|----------|
+| `add(Component& u, TwoWire& wire)` | `AdapterI2C` (WireImpl) | Arduino Wire library I2C communication |
+| `add(Component& u, Bus* bus)` | `AdapterI2C` (BusImpl) | M5HAL bus-based I2C communication |
+| `add(Component& u, int8_t rx, int8_t tx)` | `AdapterGPIO` | GPIO pin-based communication (RMT, digital/analog I/O) |
+| `add(Component& u, HardwareSerial& serial)` | `AdapterUART` | UART serial communication |
+| `add(Component& u, SPIClass& spi, SPISettings& settings)` | `AdapterSPI` | SPI communication |
 
-**Sources**: [src/M5UnitUnified.hpp:49-116](), [src/M5UnitUnified.cpp:16]()
+**Sources:** [src/M5UnitUnified.hpp:69-107](), [src/M5UnitUnified.cpp:18-115]()
 
 ---
-
-## Registration System
 
 ### Registration Flow
 
-Components are registered via overloaded `add()` methods that handle different communication protocols:
+The registration process follows a consistent pattern across all `add()` method overloads:
 
 ```mermaid
 sequenceDiagram
-    participant App as "Application"
-    participant Manager as "UnitUnified"
+    participant App as "Application Code"
+    participant UM as "UnitUnified"
     participant Comp as "Component"
-    participant Adapter as "Adapter"
+    participant Adapt as "Adapter"
     
-    App->>Manager: add(component, wire/bus/pins)
+    App->>UM: add(component, wire/gpio/uart/spi)
     
-    rect rgb(240, 240, 240)
-        Note over Manager: Validation Phase
-        Manager->>Comp: isRegistered()?
-        Comp-->>Manager: false
-        Manager->>Manager: Check wire/bus validity
-    end
+    UM->>Comp: isRegistered()?
+    Comp-->>UM: false
     
-    rect rgb(240, 240, 240)
-        Note over Manager: Assignment Phase
-        Manager->>Comp: _manager = this
-        Manager->>Comp: assign(wire/bus/pins)
-        Comp->>Adapter: Create shared_ptr
-        Adapter-->>Comp: Success
-        Comp-->>Manager: true
-    end
+    Note over UM: Validation passed
     
-    rect rgb(240, 240, 240)
-        Note over Manager: Registration Phase
-        Manager->>Manager: _registerCount++
-        Manager->>Comp: _order = _registerCount
-        Manager->>Manager: _units.push_back(&component)
-        Manager->>Manager: add_children(component)
-    end
+    UM->>Comp: _manager = this
+    UM->>Comp: assign(wire/gpio/uart/spi)
     
-    Manager-->>App: true
+    Comp->>Adapt: Create AdapterI2C/GPIO/UART/SPI
+    Comp->>Comp: _adapter = shared_ptr<Adapter>
+    Adapt-->>Comp: success
+    Comp-->>UM: true
+    
+    UM->>UM: _registerCount++
+    UM->>Comp: _order = _registerCount
+    UM->>UM: _units.emplace_back(&component)
+    
+    UM->>UM: add_children(component)
+    
+    Note over UM: Recursively register children
+    
+    UM-->>App: true (success)
 ```
 
-**Sources**: [src/M5UnitUnified.cpp:18-96]()
+**Registration Steps:**
 
-### Add Method Signatures
+1. **Validation**: Check if component is already registered via `isRegistered()` [src/M5UnitComponent.hpp:149-152]()
+2. **Manager Assignment**: Set component's `_manager` pointer to `this` [src/M5UnitUnified.cpp:31,50,69,88,107]()
+3. **Adapter Assignment**: Call component's `assign()` method with appropriate parameters [src/M5UnitUnified.cpp:32,51,70,89,108]()
+4. **Order Assignment**: Increment static `_registerCount` and assign to component's `_order` field [src/M5UnitUnified.cpp:33,52,71,90,109]()
+5. **Storage**: Add component pointer to `_units` vector [src/M5UnitUnified.cpp:34,53,72,91,110]()
+6. **Child Registration**: Recursively register children via `add_children()` [src/M5UnitUnified.cpp:35,54,73,92,111]()
 
-The manager provides four registration methods corresponding to different communication protocols:
+**Sources:** [src/M5UnitUnified.cpp:18-115](), [src/M5UnitComponent.hpp:149-152]()
 
-| Method | Purpose | Adapter Created |
-|--------|---------|-----------------|
-| `add(Component&, TwoWire&)` | I2C via Arduino Wire | `AdapterI2C(TwoWire)` |
-| `add(Component&, Bus*)` | I2C via M5HAL Bus | `AdapterI2C(Bus)` |
-| `add(Component&, int8_t, int8_t)` | GPIO with RX/TX pins | `AdapterGPIO` |
-| `add(Component&, HardwareSerial&)` | UART serial | `AdapterUART` |
+---
 
-Each method follows the same pattern [src/M5UnitUnified.cpp:18-96]():
+### Child Registration
 
-1. **Validation**: Check if Component already registered
-2. **Manager Assignment**: Set `Component::_manager` pointer to `this`
-3. **Adapter Creation**: Call `Component::assign()` to create appropriate Adapter
-4. **Order Tracking**: Increment `_registerCount` and assign to `Component::_order`
-5. **Storage**: Add Component pointer to `_units` vector
-6. **Child Processing**: Recursively register any child Components
-
-**Sources**: [src/M5UnitUnified.cpp:18-96](), [src/M5UnitUnified.hpp:68-98]()
-
-### Parent-Child Hierarchy Registration
-
-When a Component has children (hub devices), the manager recursively registers them:
+The `add_children()` method recursively registers all children in the component hierarchy. This is critical for hub units like `UnitPaHub` that manage multiple child devices.
 
 ```mermaid
-graph TB
-    subgraph "Registration Process"
-        ADD_PARENT["add(parent, wire)"]
-        ASSIGN_PARENT["parent.assign(wire)<br/>Creates AdapterI2C"]
-        REGISTER_PARENT["_units.push_back(&parent)<br/>_order = 1"]
-        ADD_CHILDREN["add_children(parent)"]
-        
-        ADD_PARENT --> ASSIGN_PARENT
-        ASSIGN_PARENT --> REGISTER_PARENT
-        REGISTER_PARENT --> ADD_CHILDREN
-    end
+graph TD
+    START["add_children(parent)"]
+    ITER["it = parent.childBegin()"]
+    CHECK{"it != childEnd()?"}
     
-    subgraph "Child Processing Loop"
-        ITERATE["for child in parent.childBegin()"]
-        SET_MANAGER["child._manager = this"]
-        SHARE_ADAPTER["child._adapter = parent.ensure_adapter(ch)"]
-        REGISTER_CHILD["_units.push_back(&child)<br/>_order = 2"]
-        RECURSE["add_children(child)"]
-        
-        ITERATE --> SET_MANAGER
-        SET_MANAGER --> SHARE_ADAPTER
-        SHARE_ADAPTER --> REGISTER_CHILD
-        REGISTER_CHILD --> RECURSE
-        RECURSE --> ITERATE
-    end
+    GET_CH["ch = it->channel()"]
+    VALIDATE{"it->isRegistered()?"}
     
-    ADD_CHILDREN --> ITERATE
+    SET_MGR["it->_manager = this"]
+    ENSURE["it->_adapter = parent.ensure_adapter(ch)"]
+    INCR_ORDER["it->_order = ++_registerCount"]
+    ADD_VEC["_units.emplace_back(&*it)"]
+    
+    RECURSE["add_children(*it)"]
+    
+    NEXT["++it"]
+    
+    SUCCESS["return true"]
+    FAIL["return false"]
+    
+    START --> ITER
+    ITER --> CHECK
+    CHECK -->|Yes| GET_CH
+    CHECK -->|No| SUCCESS
+    
+    GET_CH --> VALIDATE
+    VALIDATE -->|Already registered| FAIL
+    VALIDATE -->|Not registered| SET_MGR
+    
+    SET_MGR --> ENSURE
+    ENSURE --> INCR_ORDER
+    INCR_ORDER --> ADD_VEC
+    ADD_VEC --> RECURSE
+    RECURSE --> NEXT
+    NEXT --> CHECK
 ```
 
-The `add_children()` method [src/M5UnitUnified.cpp:99-122]() performs:
+**Key Mechanism - Adapter Sharing:**
 
-1. **Iteration**: Traverse all children via `Component::childBegin()`/`childEnd()` iterators
-2. **Manager Assignment**: Set each child's `_manager` pointer
-3. **Adapter Sharing**: Call `parent.ensure_adapter(channel)` to get shared adapter
-4. **Order Assignment**: Assign sequential `_order` values
-5. **Container Addition**: Add to `_units` vector
-6. **Recursion**: Process grandchildren if they exist
+Child components share their parent's adapter via the `ensure_adapter()` virtual method:
 
-This enables deeply nested hub topologies where multiple levels share a single I2C bus connection.
+- Parent calls `ensure_adapter(channel)` which returns `_adapter` by default [src/M5UnitComponent.hpp:526-529]()
+- Hub units override this to provide channel-specific adapters
+- The shared_ptr reference count increases for each child using the parent's adapter [src/M5UnitUnified.cpp:130-131]()
 
-**Sources**: [src/M5UnitUnified.cpp:99-122]()
-
-### Registration Order Tracking
-
-The `_registerCount` static member provides globally unique ordering:
-
-```cpp
-static uint32_t _registerCount{0};  // Global counter
-```
-
-Each registered Component receives:
-- `_order = ++_registerCount` during registration
-- `_order == 0` indicates unregistered Component
-
-This ordering ensures:
-1. **Deterministic Initialization**: `begin()` called in registration order
-2. **Deterministic Updates**: `update()` called in registration order
-3. **Debug Traceability**: Order visible in `debugInfo()` output
-
-**Sources**: [src/M5UnitUnified.cpp:16](), [src/M5UnitUnified.cpp:33,52,71,90,113](), [src/M5UnitComponent.hpp:137-140]()
+**Sources:** [src/M5UnitUnified.cpp:117-141](), [src/M5UnitComponent.hpp:526-529]()
 
 ---
 
 ## Lifecycle Management
 
-### Begin Orchestration
+### begin() Method
 
-The `begin()` method initializes all registered Components in order:
-
-```mermaid
-graph LR
-    BEGIN["UnitUnified::begin()"]
-    
-    subgraph "For Each Component in _units"
-        CALL["c->begin()"]
-        FLAG["c->_begun = true"]
-        CHECK{"Success?"}
-        ERROR["Log error<br/>Return false"]
-        
-        CALL --> FLAG
-        FLAG --> CHECK
-        CHECK -->|"false"| ERROR
-        CHECK -->|"true"| NEXT["Next Component"]
-    end
-    
-    BEGIN --> CALL
-    NEXT --> CALL
-    ERROR --> DONE["Return false"]
-    NEXT --> DONE["Return true"]
-```
-
-Implementation [src/M5UnitUnified.cpp:124-134]():
+The `begin()` method initializes all registered components in registration order.
 
 ```cpp
-bool UnitUnified::begin() {
+bool UnitUnified::begin()
+{
     return !std::any_of(_units.begin(), _units.end(), [](Component* c) {
         M5_LIB_LOGV("Try begin:%s", c->deviceName());
         bool ret = c->_begun = c->begin();
         if (!ret) {
             M5_LIB_LOGE("Failed to begin: %s", c->debugInfo().c_str());
         }
-        return !ret;  // Returns true if begin failed, causing any_of to return true
+        return !ret;
     });
 }
 ```
 
-The method:
-- Uses `std::any_of()` to iterate all Components
-- Sets `Component::_begun` flag for each Component
-- Returns `false` if any Component fails initialization
-- Logs errors with full debug information
+**Behavior:**
 
-**Sources**: [src/M5UnitUnified.cpp:124-134]()
+- Iterates through `_units` vector in order
+- Calls `Component::begin()` on each component
+- Sets component's `_begun` flag to track initialization status
+- Returns `false` if any component fails to initialize (stops iteration)
+- Returns `true` only if all components initialize successfully
 
-### Update Loop
+**Sources:** [src/M5UnitUnified.cpp:143-153]()
 
-The `update()` method coordinates periodic data collection:
+---
 
-```mermaid
-graph TB
-    UPDATE["UnitUnified::update(force)"]
-    
-    subgraph "For Each Component in _units"
-        CHECK_SELF{"self_update<br/>enabled?"}
-        CHECK_BEGUN{"_begun<br/>== true?"}
-        CALL_UPDATE["component->update(force)"]
-        SKIP["Skip<br/>(handled by FreeRTOS task)"]
-        
-        CHECK_SELF -->|"false"| CHECK_BEGUN
-        CHECK_SELF -->|"true"| SKIP
-        CHECK_BEGUN -->|"true"| CALL_UPDATE
-        CHECK_BEGUN -->|"false"| SKIP
-    end
-    
-    UPDATE --> CHECK_SELF
-    CALL_UPDATE --> NEXT["Next Component"]
-    SKIP --> NEXT
-    NEXT --> CHECK_SELF
-    NEXT --> DONE["Complete"]
-```
+### update() Method
 
-Implementation [src/M5UnitUnified.cpp:136-144]():
+The `update()` method performs centralized periodic updates on all registered components.
 
 ```cpp
-void UnitUnified::update(const bool force) {
+void UnitUnified::update(const bool force)
+{
     // Order of registration
     for (auto&& u : _units) {
         if (!u->_component_cfg.self_update && u->_begun) {
@@ -315,272 +267,218 @@ void UnitUnified::update(const bool force) {
 }
 ```
 
-Key behaviors:
-- **Sequential Processing**: Updates Components in registration order
-- **Self-Update Filtering**: Skips Components with `self_update = true`
-- **Begin Check**: Only updates Components that successfully initialized
-- **Force Parameter**: Passed through to enable forced communication
+**Update Strategy:**
 
-The self-update filtering allows high-frequency sensors to run in dedicated FreeRTOS tasks without blocking the main loop. See [Self-Update Pattern](#5.3) for details.
+| Condition | Action |
+|-----------|--------|
+| `self_update == false` | UnitUnified calls `Component::update()` |
+| `self_update == true` | Component updates itself (typically from FreeRTOS task) |
+| `_begun == false` | Component is skipped (not initialized) |
 
-**Sources**: [src/M5UnitUnified.cpp:136-144]()
-
----
-
-## Internal Data Structures
-
-### Components Container
-
-The `_units` vector stores raw pointers to all registered Components:
-
-```cpp
-container_type _units{};  // std::vector<Component*>
-```
-
-**Design Rationale**:
-- **Non-Owning**: Components remain owned by application code
-- **Stable Pointers**: Vector stores pointers, not objects (no moves)
-- **Iteration Order**: Maintains registration order for deterministic behavior
-
-**Lifetime Guarantee**: Application must ensure Components outlive the `UnitUnified` instance.
-
-**Sources**: [src/M5UnitUnified.hpp:49,113]()
-
-### Registration Order Table
-
-The following shows how Components are tracked:
-
-| Component | `_order` | `_manager` | Position in `_units` | `_begun` |
-|-----------|----------|------------|----------------------|----------|
-| Parent Hub | 1 | `&manager` | `_units[0]` | Set by `begin()` |
-| Child 1 | 2 | `&manager` | `_units[1]` | Set by `begin()` |
-| Child 2 | 3 | `&manager` | `_units[2]` | Set by `begin()` |
-| Standalone | 4 | `&manager` | `_units[3]` | Set by `begin()` |
-
-This structure enables:
-1. **Bidirectional Lookup**: Component knows manager, manager knows all Components
-2. **Order Preservation**: Registration order maintained throughout lifecycle
-3. **State Tracking**: `_begun` flag prevents updates of failed Components
-
-**Sources**: [src/M5UnitComponent.hpp:572,575,579]()
-
----
-
-## Debug Utilities
-
-### Debug Information Generation
-
-The `debugInfo()` method generates hierarchical output showing all Components and their relationships:
+**Update Patterns:**
 
 ```mermaid
-graph TB
-    DEBUG["debugInfo()"]
-    HEADER["Create header string<br/>'M5UnitUnified: N units'"]
-    ITERATE["For each component in _units"]
-    CHECK_PARENT{"hasParent()?"}
-    MAKE_INFO["make_unit_info(component, 0)"]
-    SKIP["Skip<br/>(printed with parent)"]
-    
-    DEBUG --> HEADER
-    HEADER --> ITERATE
-    ITERATE --> CHECK_PARENT
-    CHECK_PARENT -->|"false"| MAKE_INFO
-    CHECK_PARENT -->|"true"| SKIP
-    MAKE_INFO --> NEXT["Next component"]
-    SKIP --> NEXT
-    NEXT --> ITERATE
-    NEXT --> RETURN["Return formatted string"]
-    
-    subgraph "Recursive Info Builder"
-        INFO_START["make_unit_info(c, indent)"]
-        FORMAT["Format component debug info<br/>with indent spacing"]
-        CHECK_CHILDREN{"hasChildren()?"}
-        RECURSE_CHILD["make_unit_info(c->_child, indent+1)"]
-        CHECK_NEXT{"has _next?"}
-        RECURSE_NEXT["make_unit_info(c->_next, indent)"]
+graph LR
+    subgraph "Managed Update (self_update=false)"
+        APP1["Application loop()"]
+        UM1["UnitUnified.update()"]
+        COMP1["Component.update()"]
         
-        INFO_START --> FORMAT
-        FORMAT --> CHECK_CHILDREN
-        CHECK_CHILDREN -->|"true"| RECURSE_CHILD
-        RECURSE_CHILD --> CHECK_NEXT
-        CHECK_CHILDREN -->|"false"| CHECK_NEXT
-        CHECK_NEXT -->|"true"| RECURSE_NEXT
-        CHECK_NEXT -->|"false"| INFO_RETURN["Return string"]
+        APP1 --> UM1
+        UM1 --> COMP1
     end
     
-    MAKE_INFO -.-> INFO_START
+    subgraph "Self Update (self_update=true)"
+        APP2["Application loop()"]
+        TASK2["FreeRTOS Task"]
+        COMP2["Component.update()"]
+        
+        APP2 -.skips.-> COMP2
+        TASK2 --> COMP2
+    end
 ```
 
-Implementation [src/M5UnitUnified.cpp:146-166]():
+For detailed examples of self-update patterns, see [Self-Update Pattern](#5.3).
+
+**Sources:** [src/M5UnitUnified.cpp:155-163](), [src/M5UnitComponent.hpp:43-52]()
+
+---
+
+## Registration Order and Hierarchy
+
+### Registration Order Tracking
+
+The static `_registerCount` ensures globally unique, monotonically increasing order values:
+
+```mermaid
+graph LR
+    REG1["Unit A registered<br/>_registerCount = 1<br/>A._order = 1"]
+    REG2["Unit B registered<br/>_registerCount = 2<br/>B._order = 2"]
+    REG3["Unit C registered<br/>_registerCount = 3<br/>C._order = 3"]
+    REG4["Unit C Child 1<br/>_registerCount = 4<br/>Child1._order = 4"]
+    REG5["Unit C Child 2<br/>_registerCount = 5<br/>Child2._order = 5"]
+    
+    REG1 --> REG2
+    REG2 --> REG3
+    REG3 --> REG4
+    REG4 --> REG5
+```
+
+**Properties:**
+
+- Static member ensures persistence across multiple `UnitUnified` instances (though typically only one exists)
+- Order determines initialization and update sequence
+- Children are registered immediately after their parent
+- Order is retrievable via `Component::order()` method
+
+**Sources:** [src/M5UnitUnified.cpp:16](), [src/M5UnitComponent.hpp:138-142]()
+
+---
+
+### Hierarchy Structure
+
+The manager stores all components (parents and children) in a flat `_units` vector, but the component hierarchy is maintained through parent-child pointers:
+
+| Component Field | Purpose |
+|-----------------|---------|
+| `_parent` | Pointer to parent component (null if top-level) |
+| `_child` | Pointer to first child component |
+| `_next` | Pointer to next sibling component |
+| `_prev` | Pointer to previous sibling component |
+| `_channel` | Channel number on parent (e.g., PaHub port 0-7) |
+
+**Sources:** [src/M5UnitComponent.hpp:582-586](), [src/M5UnitComponent.cpp:100-122]()
+
+---
+
+## Debug Information
+
+### debugInfo() Method
+
+The `debugInfo()` method generates a hierarchical text representation of all registered components:
 
 ```cpp
-std::string UnitUnified::debugInfo() const {
+std::string UnitUnified::debugInfo() const
+{
     std::string s = m5::utility::formatString("\nM5UnitUnified: %zu units\n", _units.size());
     for (auto&& u : _units) {
-        if (!u->hasParent()) {  // Only print top-level units
+        if (!u->hasParent()) {
             s += make_unit_info(u, 0);
         }
     }
     return m5::utility::trim(s);
 }
+```
 
-std::string UnitUnified::make_unit_info(const Component* u, const uint8_t indent) const {
+**Output Format:**
+
+```
+M5UnitUnified: 5 units
+[UnitPaHub2]:ID{0X00010005}:0xABCDEF01:2 ADDR:70 CH:-1 parent:0 children:2/8
+    [UnitVmeter]:ID{0X00020003}:0xABCDEF02:2 ADDR:49 CH:0 parent:1 children:0/0
+    [UnitENV3]:ID{0X00030001}:0xABCDEF02:2 ADDR:44 CH:1 parent:1 children:0/0
+[UnitCO2]:ID{0X00040002}:0xABCDEF03:1 ADDR:61 CH:-1 parent:0 children:0/0
+```
+
+**Field Descriptions:**
+
+| Field | Description | Example |
+|-------|-------------|---------|
+| Device Name | Component class name | `[UnitPaHub2]` |
+| ID | Unique identifier (uid) | `ID{0X00010005}` |
+| Adapter Info | Adapter pointer and reference count | `0xABCDEF01:2` |
+| ADDR | I2C address (hex) | `ADDR:70` |
+| CH | Channel on parent (-1 if none) | `CH:0` |
+| parent | Has parent? (0/1) | `parent:1` |
+| children | Current/max children | `children:2/8` |
+
+**Recursive Formatting:**
+
+The `make_unit_info()` helper method traverses the hierarchy recursively, indenting children by 4 spaces per level:
+
+```cpp
+std::string UnitUnified::make_unit_info(const Component* u, const uint8_t indent) const
+{
     std::string s = m5::utility::formatString("%*c%s\n", indent * 4, ' ', u->debugInfo().c_str());
-    
     if (u->hasChildren()) {
-        s += make_unit_info(u->_child, indent + 1);  // Recurse into children
+        s += make_unit_info(u->_child, indent + 1);
     }
-    u = u->_next;  // Move to sibling
-    return u ? s += make_unit_info(u, indent) : s;  // Recurse into siblings
+    u = u->_next;
+    return u ? s += make_unit_info(u, indent) : s;
 }
 ```
 
-**Output Format**:
-```
-M5UnitUnified: 4 units
-[UnitPaHub2]:ID{0x12345678}:0x12ab3ffc:2 ADDR:70 CH:-1 parent:0 children:3/8
-    [UnitCO2]:ID{0x23456789}:0x12ab3ffc:2 ADDR:62 CH:0 parent:1 children:0/0
-    [UnitVmeter]:ID{0x34567890}:0x12ab3ffc:2 ADDR:49 CH:1 parent:1 children:0/0
-    [UnitHEART]:ID{0x45678901}:0x12ab3ffc:2 ADDR:57 CH:2 parent:1 children:0/0
-```
-
-Each line includes:
-- Device name and unique identifier
-- Adapter pointer and reference count
-- I2C address (for I2C devices)
-- Channel number (for hub children)
-- Parent existence flag
-- Children count and maximum
-
-**Sources**: [src/M5UnitUnified.cpp:146-166](), [src/M5UnitComponent.cpp:362-381]()
+**Sources:** [src/M5UnitUnified.cpp:165-185](), [src/M5UnitComponent.cpp:385-404]()
 
 ---
 
-## Integration with Components
+## Integration with Component System
 
-### Component-Side State
+### Mutual Access Pattern
 
-Each Component maintains references back to its manager:
+`UnitUnified` and `Component` have a bidirectional relationship:
+
+```mermaid
+classDiagram
+    class UnitUnified {
+        -vector~Component*~ _units
+        -static uint32_t _registerCount
+        +add(Component&, ...)
+        +begin() bool
+        +update(bool force)
+        +debugInfo() string
+        -add_children(Component&) bool
+    }
+    
+    class Component {
+        -UnitUnified* _manager
+        -uint32_t _order
+        -int16_t _channel
+        -Component* _parent
+        -Component* _child
+        -Component* _next
+        -Component* _prev
+        +isRegistered() bool
+        +order() uint32_t
+        +channel() int16_t
+    }
+    
+    UnitUnified --> Component : manages
+    Component --> UnitUnified : "_manager pointer"
+    
+    UnitUnified ..> Component : "friend class access"
+```
+
+**Friend Class Declaration:**
+
+The `Component` class declares `UnitUnified` as a friend to allow direct access to private members during registration:
 
 ```cpp
 class Component {
+    // ...
 private:
-    UnitUnified* _manager{};  // Non-owning pointer to manager
-    uint32_t _order{};        // Registration order (0 = unregistered)
-    bool _begun{};            // Initialization status
-    
-    friend class UnitUnified;  // Allows manager to access private members
+    UnitUnified* _manager{};
+    uint32_t _order{};
+    // ...
+    friend class UnitUnified;
 };
 ```
 
-**Access Methods** [src/M5UnitComponent.hpp:137-150]():
-- `isRegistered()`: Returns `_manager != nullptr`
-- `order()`: Returns registration order number
+This enables `UnitUnified` to directly set `_manager`, `_order`, `_adapter`, and access hierarchy pointers without requiring public setters.
 
-The `friend` declaration [src/M5UnitComponent.hpp:587]() allows `UnitUnified` to:
-- Set `_manager` pointer during registration
-- Set `_order` value
-- Set `_begun` flag during initialization
-- Access parent-child chain for hierarchy traversal
-
-**Sources**: [src/M5UnitComponent.hpp:137-150,572,575,579,587]()
-
-### Registration State Diagram
-
-```mermaid
-stateDiagram-v2
-    [*] --> Unregistered: Component constructed
-    
-    Unregistered --> Registered: UnitUnified::add()
-    
-    state Unregistered {
-        [*] --> NotManaged
-        NotManaged: _manager = nullptr
-        NotManaged: _order = 0
-        NotManaged: _begun = false
-    }
-    
-    state Registered {
-        [*] --> PendingInit
-        PendingInit --> Initialized: UnitUnified::begin()
-        PendingInit --> Failed: begin() returns false
-        
-        PendingInit: _manager = &manager
-        PendingInit: _order = registerCount
-        PendingInit: _begun = false
-        
-        Initialized: _manager = &manager
-        Initialized: _order = registerCount
-        Initialized: _begun = true
-        
-        Failed: _manager = &manager
-        Failed: _order = registerCount
-        Failed: _begun = false
-    }
-    
-    Initialized --> Active: UnitUnified::update()
-    
-    state Active {
-        [*] --> Updating
-        Updating --> Updating: Periodic calls
-        
-        Updating: update() called if !self_update
-    }
-```
-
-**Sources**: [src/M5UnitComponent.hpp:572,575,579](), [src/M5UnitUnified.cpp:31,50,69,88,110-113,128,140]()
+**Sources:** [src/M5UnitComponent.hpp:572-588](), [src/M5UnitUnified.cpp:31,50,69,88,107,129-132]()
 
 ---
 
-## Usage Patterns Summary
+## Summary
 
-### Standard Pattern
+The `UnitUnified` manager provides:
 
-```cpp
-// 1. Create manager
-UnitUnified Units;
+1. **Centralized Registration**: Single point of registration for all component types via overloaded `add()` methods
+2. **Adapter Assignment**: Automatic creation and assignment of appropriate adapters based on communication method
+3. **Hierarchy Management**: Recursive registration of parent-child relationships with adapter sharing
+4. **Order Tracking**: Global registration order for deterministic initialization and update sequences
+5. **Lifecycle Coordination**: Centralized `begin()` and `update()` calls across all managed components
+6. **Debug Support**: Hierarchical debug output showing component relationships and adapter details
 
-// 2. Create components
-UnitCO2 co2;
-UnitVmeter vmeter;
-
-// 3. Register with manager
-Units.add(co2, Wire);
-Units.add(vmeter, Wire);
-
-// 4. Initialize
-Units.begin();
-
-// 5. Main loop
-loop() {
-    Units.update();  // Updates all non-self-update components
-}
-```
-
-### Hub Pattern
-
-```cpp
-// 1. Create hub and sensors
-UnitPaHub2 hub;
-UnitCO2 co2;
-UnitVmeter vmeter;
-
-// 2. Connect sensors to hub
-hub.add(co2, 0);   // Channel 0
-hub.add(vmeter, 1); // Channel 1
-
-// 3. Register only the hub (children registered automatically)
-Units.add(hub, Wire);
-
-// 4. Initialize
-Units.begin();  // Initializes hub and all children in order
-
-// 5. Update
-loop() {
-    Units.update();  // Updates all devices, handling channel selection
-}
-```
-
-For complete examples, see [Simple Pattern](#5.1) and [Multiple Units Demo](#5.4).
-
-**Sources**: [examples/Simple/Simple.ino](), [examples/MultipleUnits/MultipleUnits.ino]()
+**Sources:** [src/M5UnitUnified.hpp:1-131](), [src/M5UnitUnified.cpp:1-189]()

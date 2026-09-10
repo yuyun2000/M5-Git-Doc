@@ -7,21 +7,20 @@ M5UnitUnified Communication Protocols
 
 The following files were used as context for generating this wiki page:
 
+- [README.ja.md](README.ja.md)
+- [README.md](README.md)
 - [library.json](library.json)
 - [library.properties](library.properties)
-- [src/googletest/test_helper.hpp](src/googletest/test_helper.hpp)
-- [src/googletest/test_template.hpp](src/googletest/test_template.hpp)
-- [src/m5_unit_component/adapter.cpp](src/m5_unit_component/adapter.cpp)
-- [src/m5_unit_component/adapter.hpp](src/m5_unit_component/adapter.hpp)
+- [platformio.ini](platformio.ini)
 - [src/m5_unit_component/adapter_gpio.cpp](src/m5_unit_component/adapter_gpio.cpp)
 - [src/m5_unit_component/adapter_gpio.hpp](src/m5_unit_component/adapter_gpio.hpp)
 - [src/m5_unit_component/adapter_gpio_v1.cpp](src/m5_unit_component/adapter_gpio_v1.cpp)
 - [src/m5_unit_component/adapter_gpio_v2.cpp](src/m5_unit_component/adapter_gpio_v2.cpp)
 - [src/m5_unit_component/adapter_gpio_v2.hpp](src/m5_unit_component/adapter_gpio_v2.hpp)
 - [src/m5_unit_component/adapter_i2c.hpp](src/m5_unit_component/adapter_i2c.hpp)
-- [src/m5_unit_component/adapter_uart.cpp](src/m5_unit_component/adapter_uart.cpp)
+- [src/m5_unit_component/adapter_spi.cpp](src/m5_unit_component/adapter_spi.cpp)
+- [src/m5_unit_component/adapter_spi.hpp](src/m5_unit_component/adapter_spi.hpp)
 - [src/m5_unit_component/identify_functions.hpp](src/m5_unit_component/identify_functions.hpp)
-- [src/m5_unit_component/types.hpp](src/m5_unit_component/types.hpp)
 
 </details>
 
