@@ -60,7 +60,9 @@ async def run_batch_process():
     
     print("[INFO] Connecting to MCP server...")
     
-    async with streamable_http_client(url) as (read_stream, write_stream, _):
+    async with streamable_http_client(url, max_sse_event_size=None) as streams:
+        # mcp 旧版 yield 3 元组 (read, write, get_session_id)，新版 yield 2 元组。
+        read_stream, write_stream = streams[0], streams[1]
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
             print("[OK] MCP session initialized\n")
@@ -68,18 +70,23 @@ async def run_batch_process():
             for repo in REPOS:
                 full_repo_path = f"m5stack/{repo}"
                 print(f"项目 [{repo}]: 正在从 {full_repo_path} 获取 Wiki...")
-                
-                try:
-                    # 调用 MCP 工具
-                    result = await session.call_tool("read_wiki_contents", {"repoName": full_repo_path})
-                    
-                    if hasattr(result, 'content'):
-                        await save_wiki_content(repo, result.content)
-                    else:
-                        print(f"[WARN] Repository {repo} returned no usable content")
-                        
-                except Exception as e:
-                    print(f"[FAIL] Error processing {repo}: {e}")
+
+                for attempt in range(1, 4):
+                    try:
+                        # 调用 MCP 工具
+                        result = await session.call_tool("read_wiki_contents", {"repoName": full_repo_path})
+
+                        if hasattr(result, 'content'):
+                            await save_wiki_content(repo, result.content)
+                        else:
+                            print(f"[WARN] Repository {repo} returned no usable content")
+                        break
+                    except Exception as e:
+                        print(f"[FAIL] Error processing {repo} (attempt {attempt}/3): {e}")
+                        if attempt == 3:
+                            print(f"[FAIL] Give up on {repo}")
+                        else:
+                            await asyncio.sleep(5)
                 
                 # 适当延迟，避免请求过快
                 await asyncio.sleep(1)
