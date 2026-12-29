@@ -19,11 +19,48 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
+On Unit ENV-III and Unit Mini BPS v1.1, `UnitQMP6988` provides `altitude(sea_level_pa)`, `setAltitudeReference()` and `relativeAltitude()` starting with M5Unit-ENV 1.7.0. The original Unit Mini BPS uses a BMP280. See [supported units](https://github.com/m5stack/M5Unit-ENV/blob/e3384a7c3a109a078bfad2f244c3169f4dae466f/README.md#L29-L32).
+
 This page documents the QMP6988 barometric pressure sensor driver implementation in the M5Unit-ENV library. The QMP6988 measures atmospheric pressure and temperature, enabling altitude estimation and weather monitoring applications. This page covers the `UnitQMP6988` class architecture, measurement modes (periodic and single-shot), configuration options including oversampling and filtering, use case presets, and the raw data conversion pipeline with calibration compensation algorithms.
 
 For information about the ENV3 composite unit that integrates QMP6988 with SHT30, see [ENV3 (ENVIII - Composite Unit)](#4.8). For general measurement patterns and data buffering, see [Usage Patterns and Examples](#5).
 
 **Sources:** [src/unit/unit_QMP6988.hpp:1-393](), [src/unit/unit_QMP6988.cpp:1-595]()
+
+## QMP6988 altitude and known-height reference
+
+M5Unit-ENV [1.7.0](https://github.com/m5stack/M5Unit-ENV/compare/1.6.0...1.7.0) added three [UnitQMP6988 altitude methods](https://github.com/m5stack/M5Unit-ENV/blob/e3384a7c3a109a078bfad2f244c3169f4dae466f/src/unit/unit_QMP6988.hpp#L205-L215). They are also present in 1.7.4. On Unit ENV-III, use `unitENV3.qmp6988`. Pass sea-level pressure in pascals to `altitude(sea_level_pa)` for an estimate in metres. At a known location, call `setAltitudeReference()` once with a valid pressure sample, then add `relativeAltitude()` to the known height in metres.
+
+| Method | Meaning |
+| --- | --- |
+| `float altitude(float sea_level_pa = 101325.0f) const` | Estimate altitude in metres using the supplied sea-level pressure (QNH). Multiply hPa by 100 to obtain Pa. |
+| `void setAltitudeReference()` | Save the current buffered pressure as the zero point for relative measurements. This takes no height argument. |
+| `float relativeAltitude() const` | Return the height change in metres from the saved pressure. The initial reference is 101325 Pa. Setting this reference does not change `altitude()`. |
+
+Use periodic pressure measurements. `pressure()` reads the oldest buffered sample and returns `NaN` if the buffer is empty. The default buffer holds one sample. With a larger buffer, consume older readings before setting a new reference. Avoid temperature-only mode for this workflow.
+
+The helper below assumes that the first valid pressure sample is taken at 250 m. Include it after the unit header. Keep a separate `bool anchored = false;` for each sensor outside the loop, and call `anchoredHeight(unitENV3.qmp6988, anchored)` after each pressure update. Set `anchored` back to `false` only when re-establishing the reference at the known location.
+
+```cpp
+#include <cmath>
+
+float anchoredHeight(m5::unit::UnitQMP6988& qmp, bool& anchored)
+{
+    const float pressurePa = qmp.pressure();
+    if (!std::isfinite(pressurePa) || pressurePa <= 0.0f) {
+        return NAN;
+    }
+    if (!anchored) {
+        qmp.setAltitudeReference();
+        anchored = true;
+    }
+    return 250.0f + qmp.relativeAltitude();
+}
+```
+
+For a sea-level pressure estimate from a known height `h` and a simultaneous pressure `p`, use `p / std::pow(1.0f - h / 44330.0f, 5.255f)`. Save this value in Pa and pass it to `altitude()` on later readings. This inverts the [library formula](https://github.com/m5stack/M5Unit-ENV/blob/e3384a7c3a109a078bfad2f244c3169f4dae466f/src/utility/barometric_math.hpp#L19-L27). It can give a slightly different result from adding a local height change to a known elevation. Weather changes can affect both estimates.
+
+[Reference and altitude implementation in 1.7.4](https://github.com/m5stack/M5Unit-ENV/blob/e3384a7c3a109a078bfad2f244c3169f4dae466f/src/unit/unit_QMP6988.cpp#L563-L576)
 
 ## Class Architecture
 
@@ -161,7 +198,7 @@ Periodic measurement mode (`PowerMode::Normal`) continuously acquires data at in
 - `startPeriodicMeasurement(osrsPressure, osrsTemperature, filter, standby)` - Configures and starts periodic mode
 - `stopPeriodicMeasurement()` - Returns sensor to sleep mode
 - `update(force)` - Called in application loop to poll for new data
-- `temperature()`, `pressure()` - Access latest buffered measurements
+- `temperature()`, `pressure()` - Access the oldest buffered measurements
 
 **Interval Calculation:** The actual measurement interval is calculated as:
 ```
