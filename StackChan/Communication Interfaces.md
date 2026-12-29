@@ -127,7 +127,7 @@ The robot body includes a USB-C port that provides both power delivery and data 
   - Debug console access
 
 ### Primary Functions
-1. **Power delivery** to charge internal 700 mAh battery and power the system
+1. **Power delivery** to charge internal 550 mAh battery and power the system
 2. **Firmware flashing** using ESP-IDF tools (`idf.py flash`)
 3. **Serial debugging** for firmware development and troubleshooting
 4. **Data transfer** for configuration files and logs

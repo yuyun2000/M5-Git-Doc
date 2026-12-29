@@ -54,7 +54,7 @@ The CoreS3 serves as the robot's brain, integrating:
 
 The robot body provides:
 
-- **Power**: USB-C interface and 700 mAh battery
+- **Power**: USB-C interface and 550 mAh battery
 - **Motion**: Two feedback servos
   - Horizontal axis: 360° continuous rotation
   - Vertical axis: 90° movement range
@@ -84,7 +84,7 @@ graph TB
     
     subgraph RobotBody["Robot Body"]
         USBC["USB-C Interface<br/>Power + Data"]
-        Battery["700mAh Battery"]
+        Battery["550mAh Battery"]
         ServoH["Horizontal Servo<br/>360° Continuous"]
         ServoV["Vertical Servo<br/>90° Range"]
         LEDs["12x RGB LEDs<br/>Two Rows"]
@@ -232,7 +232,7 @@ Sources: [README.md:11-15]()
 ```mermaid
 graph TD
     USBC["USB-C Port<br/>5V Input"]
-    Battery["700mAh Battery<br/>Li-ion"]
+    Battery["550mAh Battery<br/>Li-ion"]
     PowerMgmt["Power Management<br/>Charging + Distribution"]
     CoreS3Power["CoreS3 Main Unit<br/>ESP32-S3 + Peripherals"]
     BodyPower["Robot Body<br/>Servos + LEDs + Sensors"]
@@ -246,7 +246,7 @@ graph TD
 ```
 
 The USB-C interface serves dual purposes:
-- **Power**: Charges the 700 mAh battery and powers the system
+- **Power**: Charges the 550 mAh battery and powers the system
 - **Data**: Provides programming interface for flashing firmware via `idf.py flash`
 
 The battery enables untethered operation for portable robot deployment.

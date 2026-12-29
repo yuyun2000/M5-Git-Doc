@@ -27,7 +27,7 @@ The StackChan robot implements a dual-mode power system supporting both USB-C co
 graph TB
     subgraph "Power Sources"
         USBC["USB-C Interface<br/>Power & Data"]
-        Battery["700 mAh Battery<br/>Internal Storage"]
+        Battery["550 mAh Battery<br/>Internal Storage"]
     end
     
     subgraph "Power Distribution"
@@ -68,7 +68,7 @@ graph TB
 | Power Source | Specifications | Use Case | Characteristics |
 |--------------|---------------|----------|-----------------|
 | USB-C | 5V DC input | Continuous operation, development, charging | Unlimited runtime, stable power delivery |
-| Internal Battery | 700 mAh capacity | Portable operation | Limited runtime, requires periodic charging |
+| Internal Battery | 550 mAh capacity | Portable operation | Limited runtime, requires periodic charging |
 
 **Sources:** [README.md:13]()
 
@@ -82,7 +82,7 @@ The power management system distributes power across multiple voltage rails to a
 graph LR
     subgraph "Input Stage"
         USB["USB-C 5V"]
-        BATT["Battery<br/>700mAh"]
+        BATT["Battery<br/>550mAh"]
     end
     
     subgraph "Management"
@@ -128,14 +128,14 @@ The StackChan system operates in distinct power states that affect servo control
 
 ## Battery Management
 
-The 700 mAh internal battery enables portable operation of the StackChan robot. Battery management includes charging control, capacity monitoring, and protection circuitry.
+The [StackChan robot body](https://docs.m5stack.com/en/base/StackChan_Body) has a 550 mAh battery. The [K151 and K151-R specifications](https://docs.m5stack.com/en/StackChan) give the battery capacity. Runtime depends on servo activity, display use and wireless traffic. Battery management includes charging control, capacity monitoring, and protection circuitry.
 
 ### Battery Specifications
 
 ```mermaid
 graph TB
     subgraph "Battery System"
-        Cell["Lithium Battery Cell<br/>700 mAh Capacity<br/>3.7V Nominal"]
+        Cell["Robot body battery<br/>550 mAh Capacity"]
         Protection["Protection Circuit<br/>Over-charge Prevention<br/>Over-discharge Prevention<br/>Short-circuit Protection"]
         Connector["Internal Connector<br/>To CoreS3"]
     end

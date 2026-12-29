@@ -712,16 +712,7 @@ The firmware uses FreeRTOS task priorities to ensure responsive behavior:
 
 **Power Consumption:**
 
-| Operating Mode | Typical Current | Battery Life (700mAh) |
-|----------------|----------------|---------------------|
-| Active (all features) | ~400-600 mA | 1-2 hours |
-| Video call | ~500-700 mA | 1-1.5 hours |
-| AI agent active | ~350-450 mA | 1.5-2 hours |
-| Idle (connected) | ~150-200 mA | 3-4 hours |
-| Idle (BLE only) | ~80-100 mA | 6-8 hours |
-| Deep sleep | ~5-10 mA | 70-140 hours |
-
-Sources: [README.md:11-15]()
+The [StackChan robot body](https://docs.m5stack.com/en/base/StackChan_Body) has a 550 mAh battery. The [K151 and K151-R specifications](https://docs.m5stack.com/en/StackChan) give the battery capacity. Runtime depends on servo activity, display use and wireless traffic.
 
 ---
 

@@ -97,7 +97,7 @@ The CoreS3 controller integrates:
 - **Controls:** Power and reset buttons
 
 The robot body includes:
-- **Power:** USB-C interface, 700 mAh battery
+- **Power:** USB-C interface, 550 mAh battery
 - **Actuators:** Two feedback servos (360° horizontal rotation, 90° vertical movement)
 - **Lighting:** 12 RGB LEDs arranged in two rows
 - **Communication:** IR transmitter/receiver, NFC module
