@@ -254,7 +254,7 @@ While the CoreS3 unit contains the main controller and primary sensors, addition
 | Component | Interface | Purpose |
 |-----------|-----------|---------|
 | **USB-C connector** | USB | Power input and data communication |
-| **700 mAh battery** | Power rails | Portable power supply |
+| **550 mAh battery** | Power rails | Portable power supply |
 | **2 feedback servos** | PWM via GPIO | Pan and tilt motion control |
 | **12 RGB LEDs** | SPI/I2S (WS2812B protocol) | Visual feedback and effects |
 | **IR transmitter/receiver** | GPIO | Infrared communication |

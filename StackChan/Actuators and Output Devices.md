@@ -417,11 +417,11 @@ Output devices consume power at different rates:
 2. **Medium Power:** Speaker at full volume, bright LED display
 3. **Low Power:** Idle display, dim LEDs, idle servos
 
-The robot body includes a **700 mAh battery** to power the actuators, while the CoreS3 main unit can be powered via USB-C. For detailed power management information, see [Power and Safety](#3.5).
+The robot body includes a **550 mAh battery** to power the actuators, while the CoreS3 main unit can be powered via USB-C. For detailed power management information, see [Power and Safety](#3.5).
 
 ```mermaid
 graph LR
-    Battery["700mAh Battery<br/>Robot Body"]
+    Battery["550mAh Battery<br/>Robot Body"]
     USBC["USB-C Power<br/>CoreS3 Main Unit"]
     PowerMgmt["Power Management<br/>IC"]
     

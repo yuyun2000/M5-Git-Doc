@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+from stackchan_capacity import correct_stackchan_capacity
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -42,6 +43,9 @@ async def save_wiki_content(repo_name, content_list):
                 )
                 page_body = full_text[body_start:body_end]
                 page_body = re.sub(r'\n\s*---\s*$', '', page_body).strip()
+
+                if repo_name == "StackChan":
+                    page_body = correct_stackchan_capacity(page_name, page_body)
 
                 new_first_line = f"{repo_name} {page_name}"
                 new_content = new_first_line + "\n\n" + page_body + "\n"

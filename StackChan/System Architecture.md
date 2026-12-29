@@ -165,7 +165,7 @@ graph TB
         IR["IR TX/RX"]
         Touch["3-Zone Touch Panel"]
         NFC["NFC Module"]
-        Battery["700mAh Battery"]
+        Battery["550mAh Battery"]
         USBC["USB-C Interface<br/>Power + Data"]
     end
     
