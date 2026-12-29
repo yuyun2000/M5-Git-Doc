@@ -134,6 +134,8 @@ The method performs validation before creating adapters:
 
 ## Component Access Patterns
 
+M5Unit-ENV [1.7.0](https://github.com/m5stack/M5Unit-ENV/compare/1.6.0...1.7.0) added three [UnitQMP6988 altitude methods](https://github.com/m5stack/M5Unit-ENV/blob/e3384a7c3a109a078bfad2f244c3169f4dae466f/src/unit/unit_QMP6988.hpp#L205-L215). They are also present in 1.7.4. On Unit ENV-III, use `unitENV3.qmp6988`. Pass sea-level pressure in pascals to `altitude(sea_level_pa)` for an estimate in metres. At a known location, call `setAltitudeReference()` once with a valid pressure sample, then add `relativeAltitude()` to the known height in metres.
+
 The `UnitENV3` class exposes its child sensors as public members, allowing direct access to sensor-specific APIs:
 
 ```mermaid

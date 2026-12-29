@@ -4,6 +4,8 @@ import re
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from qmp6988_altitude import add_altitude_guide
+
 # 需要处理的仓库列表
 REPOS = [
     "M5Stack", 
@@ -44,6 +46,8 @@ async def save_wiki_content(repo_name, content_list):
                 page_body = re.sub(r'\n\s*---\s*$', '', page_body).strip()
 
                 new_first_line = f"{repo_name} {page_name}"
+                if repo_name == "M5Unit-ENV":
+                    page_body = add_altitude_guide(page_name, page_body)
                 new_content = new_first_line + "\n\n" + page_body + "\n"
 
                 safe_page_name = re.sub(r'[\\/*?:"<>|]', "_", page_name)
